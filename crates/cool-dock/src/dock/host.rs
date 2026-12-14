@@ -79,7 +79,7 @@ impl MonId {
 }
 
 /// The settings the running dock acts on.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     /// Keep other windows from going under the dock (the application desktop toolbar).
     pub reserve: bool,
@@ -120,6 +120,12 @@ pub struct Prefs {
     pub opaque: bool,
     /// The islands' corner radius (logical px).
     pub radius: u8,
+    /// Classic 3-island dock vs. split Edge Panel + Top-Center Pill mode.
+    pub layout_mode: crate::settings::DockLayoutMode,
+    /// Edge Panel handle dimensions, side (Left/Right), and hover timing.
+    pub edge_panel: crate::settings::EdgePanelSettings,
+    /// Top-Center Dynamic-Island pill settings.
+    pub top_pill: crate::settings::TopPillSettings,
 }
 
 impl Prefs {
@@ -145,12 +151,19 @@ impl Prefs {
             autohide: s.dock_autohide,
             opaque: s.dock_opaque || s.dock_performance,
             radius: s.dock_corner_radius,
+            layout_mode: s.dock_layout_mode,
+            edge_panel: s.dock_edge_panel,
+            top_pill: s.dock_top_pill,
         }
     }
 
-    /// Whether the dock keeps windows from going under it: never while it hides itself (it comes up over them).
+    pub fn split_mode(&self) -> bool {
+        self.layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill
+    }
+
+    /// Whether the dock keeps windows from going under it: never while it hides itself or in split Edge+TopPill mode.
     pub fn reserves(&self) -> bool {
-        self.reserve && !self.autohide
+        self.reserve && !self.autohide && !self.split_mode()
     }
 }
 
@@ -178,18 +191,19 @@ pub struct Changes {
 }
 
 pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
+    let split = old.layout_mode != new.layout_mode || old.edge_panel != new.edge_panel || old.top_pill != new.top_pill;
     Changes {
-        reserve: old.reserve != new.reserve || old.position != new.position,
+        reserve: old.reserve != new.reserve || old.position != new.position || split,
         city: old.city != new.city || old.location != new.location,
-        size: old.size != new.size || old.position != new.position,
+        size: old.size != new.size || old.position != new.position || split,
         monitors: old.all_monitors != new.all_monitors,
         apps: old.apps_where != new.apps_where || old.pins_left != new.pins_left,
         // (a new corner radius: the islands' windows take new regions and their glass new corners, as when their height changes)
-        side: old.side_tall != new.side_tall || old.radius != new.radius || old.position != new.position || old.apps_left != new.apps_left,
+        side: old.side_tall != new.side_tall || old.radius != new.radius || old.position != new.position || old.apps_left != new.apps_left || split,
         side_size: old.side_same != new.side_same || old.side_size != new.side_size,
-        status: old.status != new.status || old.position != new.position,
-        search: old.search != new.search || old.start_main_only != new.start_main_only || old.position != new.position,
-        autohide: old.autohide != new.autohide,
+        status: old.status != new.status || old.position != new.position || split,
+        search: old.search != new.search || old.start_main_only != new.start_main_only || old.position != new.position || split,
+        autohide: old.autohide != new.autohide || split,
         opaque: old.opaque != new.opaque,
     }
 }
@@ -327,6 +341,14 @@ struct Dock {
     sliding: bool,
     /// Where the slide under way has got to (0 up, 1 away): a slide the other way begins there, not at its own start.
     slide_p: f32,
+    /// Split mode (`EdgeAndTopPill`): whether the Apps Edge Panel is expanded (true) or showing the collapsed Edge Handle (false).
+    edge_open: bool,
+    edge_hover_since: Option<Instant>,
+    edge_leave_since: Option<Instant>,
+    /// Split mode (`EdgeAndTopPill`): whether the Top-Center Pill is expanded to show Search + Tools (true) or idle (false).
+    top_pill_open: bool,
+    top_hover_since: Option<Instant>,
+    top_leave_since: Option<Instant>,
 }
 
 impl Dock {
@@ -413,7 +435,11 @@ impl Host {
         let (mon, area) = self.area_of(dock)?;
         let size = fitted_factor(self.prefs.size, &mon, self.prefs.position);
         let side_size = fitted_side_factor(&self.prefs, &mon);
-        Some(geo_for(&mon, area, dock.widths, size, side_size, self.prefs.side_tall, self.prefs.apps_left, self.prefs.position))
+        if self.prefs.split_mode() {
+            Some(geo_for_split(&mon, dock.widths, size, side_size, &self.prefs, dock.edge_open, dock.top_pill_open))
+        } else {
+            Some(geo_for(&mon, area, dock.widths, size, side_size, self.prefs.side_tall, self.prefs.apps_left, self.prefs.position))
+        }
     }
 
     /// The scale and the size factor a dock is drawn at.
@@ -489,13 +515,109 @@ fn fitted_side_factor(prefs: &Prefs, mon: &MonitorInfo) -> f32 {
     size_live::factor(size_live::fit_to_width(permille, layout::edge_axes(mon.work, prefs.position).width() as f32 / mon.scale()))
 }
 
+fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, prefs: &Prefs, edge_open: bool, top_pill_open: bool) -> Geo {
+    let scale = mon.scale();
+    let unit = rf_win::dock::size::unit(scale, size);
+    let side_unit = rf_win::dock::size::unit(scale, side_size);
+    let shadow = layout::shadow_on();
+    let ep = prefs.edge_panel;
+    let tp = prefs.top_pill;
+    let side_left = ep.side == crate::settings::EdgePanelSide::Left;
+
+    let (middle_glass, middle_pl) = if edge_open {
+        let g = layout::edge_panel_rect(mon.rect, side_left, widths.middle, ep.handle_offset_y, unit);
+        let pl = layout::edge_panel_placement(g, mon.rect, side_left, unit, shadow);
+        (g, pl)
+    } else {
+        let g = layout::edge_handle_rect(mon.rect, side_left, ep.handle_width, ep.handle_height, ep.handle_offset_y, scale);
+        let pl = layout::top_pill_placement(g, mon.rect, scale, false);
+        (g, pl)
+    };
+
+    let (left_glass, right_glass) = if top_pill_open {
+        layout::top_pill_expanded_rects(mon.rect, widths.left, widths.right, layout::SIDE_HEIGHT, side_unit)
+    } else {
+        let idle = layout::top_pill_idle_rect(mon.rect, tp.idle_width, tp.idle_height, scale);
+        (idle, idle)
+    };
+    let left_pl = layout::top_pill_placement(left_glass, mon.rect, side_unit, shadow);
+    let right_pl = layout::top_pill_placement(right_glass, mon.rect, side_unit, shadow);
+
+    let islands = Islands { left: left_glass, middle: middle_glass, right: right_glass };
+    let placements = Placements { left: left_pl, middle: middle_pl, right: right_pl };
+    let growth_px = if edge_open { layout::px(layout::MIDDLE_RESERVE, unit) } else { 0 };
+    Geo { scale, unit, side_unit, islands, placements, growth_px, area_width: mon.rect.width() }
+}
+
 /// Whether a size slider is at work: the islands follow it but the deferred work (the band, the icons) has not been done yet.
 pub fn dock_edge(cx: &App) -> DockEdge {
     cx.try_global::<Host>().map_or_else(|| cx.try_global::<Settings>().map_or(DockEdge::Bottom, |s| s.dock_position.edge()), |h| h.prefs.position)
 }
 
+pub fn split_mode(cx: &App) -> bool {
+    cx.try_global::<Host>().map_or_else(
+        || cx.try_global::<Settings>().is_some_and(|s| s.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill),
+        |h| h.prefs.split_mode(),
+    )
+}
+
+pub fn middle_edge(cx: &App) -> DockEdge {
+    if split_mode(cx) {
+        let left = cx.try_global::<Host>().map_or_else(
+            || cx.try_global::<Settings>().is_some_and(|s| s.dock_edge_panel.side == crate::settings::EdgePanelSide::Left),
+            |h| h.prefs.edge_panel.side == crate::settings::EdgePanelSide::Left,
+        );
+        if left { DockEdge::Left } else { DockEdge::Right }
+    } else {
+        dock_edge(cx)
+    }
+}
+
+pub fn side_edge(cx: &App) -> DockEdge {
+    if split_mode(cx) { DockEdge::Top } else { dock_edge(cx) }
+}
+
+pub fn island_edge(kind: Kind, cx: &App) -> DockEdge {
+    match kind {
+        Kind::Middle => middle_edge(cx),
+        Kind::Left | Kind::Right => side_edge(cx),
+    }
+}
+
 pub fn vertical(cx: &App) -> bool {
-    dock_edge(cx) == DockEdge::Right
+    !split_mode(cx) && dock_edge(cx) == DockEdge::Right
+}
+
+pub fn middle_vertical(cx: &App) -> bool {
+    matches!(middle_edge(cx), DockEdge::Left | DockEdge::Right)
+}
+
+pub fn edge_panel_collapsed(mon: MonId, cx: &App) -> bool {
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.edge_open))
+}
+
+pub fn top_pill_collapsed(mon: MonId, cx: &App) -> bool {
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.top_pill_open))
+}
+
+pub fn set_top_pill_open(mon: MonId, open: bool, cx: &mut App) {
+    let changed = host_mut(cx).and_then(|h| {
+        if !h.prefs.split_mode() {
+            return None;
+        }
+        let d = h.dock_mut(mon)?;
+        if d.top_pill_open == open {
+            return Some(false);
+        }
+        d.top_pill_open = open;
+        d.top_hover_since = None;
+        d.top_leave_since = None;
+        Some(true)
+    });
+    if changed == Some(true) {
+        request_layout(cx);
+        apply_visibility(mon, cx);
+    }
 }
 
 pub fn size_drag_active(cx: &App) -> bool {
@@ -1024,15 +1146,24 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
     let Some(dock) = host.dock(mon) else { return };
     let visible = !dock.fullscreen && !dock.tucked;
-    let hwnds: Vec<isize> = dock.placed.iter().map(|p| p.hwnd).collect();
+    let split = host.prefs.split_mode();
+    let top_open = dock.top_pill_open;
+    let hwnds: Vec<(isize, bool)> = dock
+        .placed
+        .iter()
+        .map(|p| {
+            let show = visible && (!split || p.kind != Kind::Left || top_open);
+            (p.hwnd, show)
+        })
+        .collect();
     let home: Vec<(isize, Rect)> = if stopped == Some(true) { island_windows(dock) } else { Vec::new() };
     let panel_here = host.active_dock().id == mon;
     on_message_loop(cx, move || {
         for (h, r) in home {
             island::place(h, r);
         }
-        for h in hwnds {
-            island::set_visible(h, visible);
+        for (h, show) in hwnds {
+            island::set_visible(h, show);
         }
     });
     // a panel above a hidden island would float on its own
@@ -1573,6 +1704,12 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         region: None,
         side_drop: 0,
         told_bands: Vec::new(),
+        edge_open: false,
+        edge_hover_since: None,
+        edge_leave_since: None,
+        top_pill_open: false,
+        top_hover_since: None,
+        top_leave_since: None,
     };
     dock.content = host.content_of(&dock);
     // (the islands are as wide as their content says: the search as a button on a narrow monitor, no bell when it has gone)
@@ -1767,7 +1904,7 @@ const AUTOHIDE_EVERY: Duration = Duration::from_millis(80);
 /// has been away from them for [`AUTOHIDE_AFTER`]; turned off, every dock comes back up.
 fn sync_autohide(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
-    let want = host.prefs.autohide;
+    let want = host.prefs.autohide || host.prefs.split_mode();
     if want == host.autohide_watch.is_some() {
         return;
     }
@@ -1951,6 +2088,9 @@ fn cursor_px() -> Option<(i32, i32)> {
 /// One look at the pointer for auto-hide (see [`autohide_decision`]). False when the watch is to stop.
 fn autohide_step(cx: &mut App) -> bool {
     let Some(host) = cx.try_global::<Host>() else { return false };
+    if host.prefs.split_mode() {
+        return split_hover_step(cx);
+    }
     if !host.prefs.autohide {
         return false;
     }
@@ -1995,6 +2135,111 @@ fn autohide_step(cx: &mut App) -> bool {
     }
     for id in changed {
         slide_tuck(id, cx);
+    }
+    true
+}
+
+/// Hover-to-open / auto-collapse step for `DockLayoutMode::EdgeAndTopPill` (Edge Panel handle + Top-Center Pill).
+fn split_hover_step(cx: &mut App) -> bool {
+    let Some(host) = cx.try_global::<Host>() else { return false };
+    if !host.prefs.split_mode() {
+        return false;
+    }
+    let Some((cx_px, cy_px)) = cursor_px() else { return true };
+    let active = host.active_dock().id;
+    let edge_busy = super::app_menu::is_open(cx) || super::hover_preview::is_shown(cx);
+    let top_busy = super::panel::is_open(cx) || super::island_menu::is_open(cx);
+    let ep = host.prefs.edge_panel;
+    let open_delay = Duration::from_millis(u64::from(ep.hover_open_ms));
+    let close_delay = Duration::from_millis(u64::from(ep.hover_close_ms));
+    let top_open_delay = Duration::from_millis(60);
+    let top_close_delay = Duration::from_millis(280);
+    let side_left = ep.side == crate::settings::EdgePanelSide::Left;
+
+    let snapshots: Vec<(MonId, Rect, Option<Geo>)> = host.docks.iter().map(|d| (d.id, d.monitor.rect, d.geo)).collect();
+    let now = Instant::now();
+    let mut layout_dirty = false;
+    let mut vis_dirty: Vec<MonId> = Vec::new();
+
+    let Some(h) = host_mut(cx) else { return false };
+    for (id, mon_rect, geo) in snapshots {
+        let Some(d) = h.docks.iter_mut().find(|d| d.id == id) else { continue };
+        let Some(geo) = geo else { continue };
+        let is_active = id == active;
+
+        // 1. Edge Panel (Kind::Middle)
+        let mg = geo.glass(Kind::Middle);
+        let pad = if d.edge_open { 14 } else { 6 };
+        let edge_hot = if d.edge_open {
+            cx_px >= mg.left - pad && cx_px < mg.right + pad && cy_px >= mg.top - pad && cy_px < mg.bottom + pad
+        } else {
+            let near_x = if side_left { cx_px >= mon_rect.left && cx_px <= mg.right + pad } else { cx_px >= mg.left - pad && cx_px <= mon_rect.right };
+            near_x && cy_px >= mg.top - pad && cy_px < mg.bottom + pad
+        };
+        let edge_kept = edge_busy && is_active;
+        if !d.edge_open {
+            if edge_hot || edge_kept {
+                let since = *d.edge_hover_since.get_or_insert(now);
+                if edge_kept || now.duration_since(since) >= open_delay {
+                    d.edge_open = true;
+                    d.edge_hover_since = None;
+                    d.edge_leave_since = None;
+                    layout_dirty = true;
+                }
+            } else {
+                d.edge_hover_since = None;
+            }
+        } else if edge_hot || edge_kept {
+            d.edge_leave_since = None;
+        } else {
+            let since = *d.edge_leave_since.get_or_insert(now);
+            if now.duration_since(since) >= close_delay {
+                d.edge_open = false;
+                d.edge_leave_since = None;
+                layout_dirty = true;
+            }
+        }
+
+        // 2. Top-Center Pill (Kind::Left + Kind::Right)
+        let lg = geo.glass(Kind::Left);
+        let rg = geo.glass(Kind::Right);
+        let top_min_x = lg.left.min(rg.left) - 12;
+        let top_max_x = lg.right.max(rg.right) + 12;
+        let top_min_y = mon_rect.top;
+        let top_max_y = lg.bottom.max(rg.bottom) + 14;
+        let top_hot = cx_px >= top_min_x && cx_px <= top_max_x && cy_px >= top_min_y && cy_px <= top_max_y;
+        let top_kept = top_busy && is_active;
+        if !d.top_pill_open {
+            if top_hot || top_kept {
+                let since = *d.top_hover_since.get_or_insert(now);
+                if top_kept || now.duration_since(since) >= top_open_delay {
+                    d.top_pill_open = true;
+                    d.top_hover_since = None;
+                    d.top_leave_since = None;
+                    layout_dirty = true;
+                    vis_dirty.push(id);
+                }
+            } else {
+                d.top_hover_since = None;
+            }
+        } else if top_hot || top_kept {
+            d.top_leave_since = None;
+        } else {
+            let since = *d.top_leave_since.get_or_insert(now);
+            if now.duration_since(since) >= top_close_delay {
+                d.top_pill_open = false;
+                d.top_leave_since = None;
+                layout_dirty = true;
+                vis_dirty.push(id);
+            }
+        }
+    }
+
+    if layout_dirty {
+        request_layout(cx);
+    }
+    for id in vis_dirty {
+        apply_visibility(id, cx);
     }
     true
 }
@@ -2536,7 +2781,11 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
 
     let lines = rf_win::dock::clock::system_lines(super::right::clock_seconds_on(cx));
     let widths = Widths { left: plan::left_width(None), middle: plan::middle_width_at_rest(2, 0), right: plan::right_width(&lines) };
-    let geo = geo_for(&monitor, area, widths, size, side_size, prefs.side_tall, prefs.apps_left, prefs.position);
+    let geo = if prefs.split_mode() {
+        geo_for_split(&monitor, widths, size, side_size, &prefs, false, false)
+    } else {
+        geo_for(&monitor, area, widths, size, side_size, prefs.side_tall, prefs.apps_left, prefs.position)
+    };
 
     let mut home = Dock {
         id: MonId::HOME,
@@ -2559,6 +2808,12 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         region: None,
         side_drop: 0,
         told_bands: Vec::new(),
+        edge_open: false,
+        edge_hover_since: None,
+        edge_leave_since: None,
+        top_pill_open: false,
+        top_hover_since: None,
+        top_leave_since: None,
     };
     let (city, locate) = (prefs.city.clone(), prefs.location);
     if !make_islands(&mut home, &geo, scale, &lines, &city, locate, cx) {
@@ -2867,7 +3122,7 @@ mod tests {
     }
 
     fn prefs(reserve: bool, city: &str) -> Prefs {
-        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, radius: 24 }
+        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, radius: 24, layout_mode: Default::default(), edge_panel: Default::default(), top_pill: Default::default() }
     }
 
     #[test]

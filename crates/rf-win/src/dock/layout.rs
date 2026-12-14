@@ -49,8 +49,8 @@ impl Rect {
 /// The right edge's along-edge coordinate is screen Y. This conversion is its own inverse.
 pub fn edge_axes(rect: Rect, edge: DockEdge) -> Rect {
     match edge {
-        DockEdge::Bottom => rect,
-        DockEdge::Right => Rect::new(rect.top, rect.left, rect.bottom, rect.right),
+        DockEdge::Bottom | DockEdge::Top => rect,
+        DockEdge::Right | DockEdge::Left => Rect::new(rect.top, rect.left, rect.bottom, rect.right),
     }
 }
 
@@ -356,6 +356,92 @@ pub fn placement_area(work: Rect, band: Option<Rect>, monitor: Rect) -> Rect {
 
 pub fn placement_area_on_edge(work: Rect, band: Option<Rect>, monitor: Rect, edge: DockEdge) -> Rect {
     edge_axes(placement_area(edge_axes(work, edge), band.map(|b| edge_axes(b, edge)), edge_axes(monitor, edge)), edge)
+}
+
+/// Distance of the top-center pill from the top of the monitor, logical px.
+pub const MARGIN_TOP: f32 = 6.0;
+/// Distance of the collapsed edge handle from the screen edge, logical px.
+pub const EDGE_HANDLE_MARGIN: f32 = 2.0;
+
+/// Pure geometry for the collapsed Android-inspired Edge Panel handle on the Left or Right monitor edge.
+pub fn edge_handle_rect(monitor: Rect, side_left: bool, width: f32, height: f32, offset_y_pct: f32, scale: f32) -> Rect {
+    let w = px(width.clamp(4.0, 32.0), scale).max(2);
+    let h = px(height.clamp(40.0, 480.0), scale).min(monitor.height().max(1)).max(1);
+    let margin = px(EDGE_HANDLE_MARGIN, scale);
+    let pct = offset_y_pct.clamp(0.0, 100.0) / 100.0;
+    let avail_y = (monitor.height() - h).max(0);
+    let top = monitor.top + ((avail_y as f32) * pct).round() as i32;
+    let left = if side_left {
+        monitor.left + margin
+    } else {
+        (monitor.right - margin - w).max(monitor.left)
+    };
+    Rect::from_xywh(left, top, w, h)
+}
+
+/// Pure geometry for the expanded vertical Apps Edge Panel on the Left or Right monitor edge.
+pub fn edge_panel_rect(monitor: Rect, side_left: bool, panel_length: f32, offset_y_pct: f32, scale: f32) -> Rect {
+    let w = px(MIDDLE_HEIGHT, scale).max(1);
+    let max_h = (monitor.height() - 2 * px(MARGIN_SIDE, scale)).max(1);
+    let h = px(panel_length.max(MIDDLE_HEIGHT), scale).clamp(1, max_h);
+    let margin = px(MARGIN_BOTTOM, scale);
+    let pct = offset_y_pct.clamp(0.0, 100.0) / 100.0;
+    let avail_y = (monitor.height() - h).max(0);
+    let top = (monitor.top + ((avail_y as f32) * pct).round() as i32)
+        .clamp(monitor.top + px(MARGIN_SIDE, scale), (monitor.bottom - px(MARGIN_SIDE, scale) - h).max(monitor.top));
+    let left = if side_left {
+        monitor.left + margin
+    } else {
+        (monitor.right - margin - w).max(monitor.left)
+    };
+    Rect::from_xywh(left, top, w, h)
+}
+
+/// Placement (window + glass) for the Apps Edge Panel: headroom extends inward (rightward for Left edge, leftward for Right edge),
+/// and widening reserve extends vertically along the screen edge.
+pub fn edge_panel_placement(glass: Rect, monitor: Rect, side_left: bool, scale: f32, shadow: bool) -> Placement {
+    let edge = px(if shadow { SHADOW_MARGIN } else { EDGE_MARGIN }, scale);
+    let head = px(window_headroom(shadow), scale);
+    let reserve = px(MIDDLE_RESERVE, scale);
+    let (pad_l, pad_r) = if side_left { (edge, head) } else { (head, edge) };
+    let window = inflate_within(glass, pad_l, pad_r, edge + reserve, edge + reserve, monitor);
+    Placement { window, glass }
+}
+
+/// Pure geometry for the compact idle Top-Center Dynamic-Island pill.
+pub fn top_pill_idle_rect(monitor: Rect, width: f32, height: f32, scale: f32) -> Rect {
+    let w = px(width.clamp(60.0, 420.0), scale).min(monitor.width().max(1)).max(1);
+    let h = px(height.clamp(22.0, 64.0), scale).min(monitor.height().max(1)).max(1);
+    let top = monitor.top + px(MARGIN_TOP, scale);
+    let left = monitor.left + (monitor.width() - w) / 2;
+    Rect::from_xywh(left, top, w, h)
+}
+
+/// Pure geometry for the expanded Top-Center Pill housing Left (Start + Search) and Right (Tools / Tray) side by side.
+pub fn top_pill_expanded_rects(monitor: Rect, left_w: f32, right_w: f32, height: f32, scale: f32) -> (Rect, Rect) {
+    let gap = px(MIN_GAP, scale);
+    let max_total = (monitor.width() - 2 * px(MARGIN_SIDE, scale)).max(2);
+    let mut lw = px(left_w.max(0.0), scale);
+    let mut rw = px(right_w.max(0.0), scale);
+    let total = lw + rw + gap;
+    if total > max_total && total > 0 {
+        let ratio = (max_total - gap).max(2) as f32 / (lw + rw).max(1) as f32;
+        lw = ((lw as f32) * ratio).floor() as i32;
+        rw = ((max_total - gap) - lw).max(1);
+    }
+    let h = px(height.max(SIDE_HEIGHT), scale).min(monitor.height().max(1)).max(1);
+    let top = monitor.top + px(MARGIN_TOP, scale);
+    let combined = lw + gap + rw;
+    let start_x = monitor.left + (monitor.width() - combined) / 2;
+    let left = Rect::from_xywh(start_x, top, lw.max(1), h);
+    let right = Rect::from_xywh(left.right + gap, top, rw.max(1), h);
+    (left, right)
+}
+
+/// Placement (window + glass) for a Top-Center Pill island.
+pub fn top_pill_placement(glass: Rect, monitor: Rect, scale: f32, shadow: bool) -> Placement {
+    let edge = px(if shadow { SHADOW_MARGIN } else { EDGE_MARGIN }, scale);
+    Placement { window: inflate_within(glass, edge, edge, edge, edge, monitor), glass }
 }
 
 #[cfg(test)]
@@ -717,5 +803,39 @@ mod tests {
         assert!(sec.left.left >= secondary.left && sec.right.right <= secondary.right);
         assert!(sec.left.right + px(MIN_GAP, 0.85) <= sec.middle.left);
         assert!(sec.middle.right + px(MIN_GAP, 0.85) <= sec.right.left);
+    }
+
+    #[test]
+    fn edge_panel_and_top_pill_geometry() {
+        let mon = Rect::from_xywh(0, 0, 1920, 1080);
+        for scale in [1.0, 1.25, 1.5] {
+            let lh = edge_handle_rect(mon, true, 8.0, 160.0, 50.0, scale);
+            let rh = edge_handle_rect(mon, false, 8.0, 160.0, 50.0, scale);
+            assert_eq!(lh.width(), px(8.0, scale));
+            assert_eq!(lh.height(), px(160.0, scale));
+            assert_eq!(lh.left, mon.left + px(EDGE_HANDLE_MARGIN, scale));
+            assert_eq!(rh.right, mon.right - px(EDGE_HANDLE_MARGIN, scale));
+
+            let lp = edge_panel_rect(mon, true, 420.0, 50.0, scale);
+            let rp = edge_panel_rect(mon, false, 420.0, 50.0, scale);
+            assert_eq!(lp.width(), px(MIDDLE_HEIGHT, scale));
+            assert_eq!(lp.left, mon.left + px(MARGIN_BOTTOM, scale));
+            assert_eq!(rp.right, mon.right - px(MARGIN_BOTTOM, scale));
+
+            let lpl = edge_panel_placement(lp, mon, true, scale, false);
+            assert!(lpl.window.right > lpl.glass.right, "left edge panel headroom extends rightward");
+            let rpl = edge_panel_placement(rp, mon, false, scale, false);
+            assert!(rpl.window.left < rpl.glass.left, "right edge panel headroom extends leftward");
+
+            let idle = top_pill_idle_rect(mon, 160.0, 32.0, scale);
+            assert_eq!(idle.top, mon.top + px(MARGIN_TOP, scale));
+            assert!(((idle.left + idle.right) / 2 - 960).abs() <= 1);
+
+            let (tl, tr) = top_pill_expanded_rects(mon, 300.0, 260.0, SIDE_HEIGHT, scale);
+            assert_eq!(tl.top, mon.top + px(MARGIN_TOP, scale));
+            assert_eq!(tr.top, tl.top);
+            assert_eq!(tr.left - tl.right, px(MIN_GAP, scale));
+            assert!(((tl.left + tr.right) / 2 - 960).abs() <= 1);
+        }
     }
 }

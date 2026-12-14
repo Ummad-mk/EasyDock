@@ -148,6 +148,21 @@ fn ensure_window(island: &Rc<RefCell<IslandGlass>>, cx: &mut App) -> Option<(Win
     Some((handle, hwnd, true))
 }
 
+fn place_app_menu(anchor: i32, glass: Rect, size: (f32, f32), scale: f32, dock_size: f32, work: Rect, edge: rf_win::dock::layout::DockEdge) -> Rect {
+    match edge {
+        rf_win::dock::layout::DockEdge::Left => {
+            let gap = rf_win::dock::layout::px(rf_win::dock::panel::GAP, scale);
+            let left = (glass.right + gap).max(work.left).min(work.right.saturating_sub(1));
+            let w = rf_win::dock::layout::px(size.0, scale).clamp(1, (work.right - left).max(1));
+            let h = rf_win::dock::layout::px(size.1, scale).clamp(1, work.height().max(1));
+            let top = (anchor - h / 2).clamp(work.top, (work.bottom - h).max(work.top));
+            Rect::from_xywh(left, top, w, h)
+        }
+        rf_win::dock::layout::DockEdge::Right => place::beside_icon(anchor, glass.left, size, scale, dock_size, work),
+        _ => place::above_icon(anchor, glass.top, size, scale, dock_size, work),
+    }
+}
+
 fn open_now(req: MenuRequest, started: Instant, cx: &mut App) {
     if host::is_fullscreen(cx) {
         return;
@@ -158,7 +173,8 @@ fn open_now(req: MenuRequest, started: Instant, cx: &mut App) {
         return;
     };
     let dark = req.glass.borrow().dark();
-    let vertical = host::vertical(cx);
+    let edge = host::middle_edge(cx);
+    let vertical = host::middle_vertical(cx);
     let anchor_x = req.anchor_x.round() as i32;
     let serial = {
         let was_open = cx.try_global::<MenuHost>().is_some_and(|h| h.open);
@@ -174,7 +190,7 @@ fn open_now(req: MenuRequest, started: Instant, cx: &mut App) {
         p.opened_at = Some(Instant::now());
         p.been_front = false;
         p.mouse_was_down = geo::any_button_down();
-        p.basis = Some(Basis { scale, work, glass_top: if vertical { glass.left } else { glass.top } });
+        p.basis = Some(Basis { scale, work, glass_top: if edge == rf_win::dock::layout::DockEdge::Left { glass.right } else if vertical { glass.left } else { glass.top } });
         p.anchor_x = anchor_x;
         p.serial
     };
@@ -187,7 +203,7 @@ fn open_now(req: MenuRequest, started: Instant, cx: &mut App) {
             (model::WIDTH, v.height())
         })
         .unwrap_or((model::WIDTH, 160.0));
-    let rect = if vertical { place::beside_icon(anchor_x, glass.left, size, scale, host::size_on(host::active(cx), cx), work) } else { place::above_icon(anchor_x, glass.top, size, scale, host::size_on(host::active(cx), cx), work) };
+    let rect = place_app_menu(anchor_x, glass, size, scale, host::size_on(host::active(cx), cx), work, edge);
     host_g(cx).rect = rect;
     // show, bring to the front, then glass (in this order: the engine attaches to a window that is on the screen)
     cx.spawn(async move |cx| {
@@ -239,14 +255,20 @@ fn sections_arrived(serial: u64, sections: Vec<Section>, cx: &mut App) {
     let (basis, anchor_x) = (h.basis, h.anchor_x);
     let Some(basis) = basis else { return };
     // (the room above the dock: a long jump list is cut to what fits, so that the fixed rows at the bottom are never cut off)
-    let room = if host::vertical(cx) { basis.work.height() as f32 / basis.scale } else { place::room_above(basis.glass_top, basis.scale, host::size_on(host::active(cx), cx), basis.work) };
+    let room = if host::middle_vertical(cx) { basis.work.height() as f32 / basis.scale } else { place::room_above(basis.glass_top, basis.scale, host::size_on(host::active(cx), cx), basis.work) };
     let Ok(height) = handle.update(cx, |v, _, cx| {
         v.set_sections(sections, room, cx);
         v.height()
     }) else {
         return;
     };
-    let rect = if host::vertical(cx) { place::beside_icon(anchor_x, basis.glass_top, (model::WIDTH, height), basis.scale, host::size_on(host::active(cx), cx), basis.work) } else { place::above_icon(anchor_x, basis.glass_top, (model::WIDTH, height), basis.scale, host::size_on(host::active(cx), cx), basis.work) };
+    let edge = host::middle_edge(cx);
+    let glass_stub = match edge {
+        rf_win::dock::layout::DockEdge::Left => Rect::new(basis.work.left, basis.work.top, basis.glass_top, basis.work.bottom),
+        rf_win::dock::layout::DockEdge::Right => Rect::new(basis.glass_top, basis.work.top, basis.work.right, basis.work.bottom),
+        _ => Rect::new(basis.work.left, basis.glass_top, basis.work.right, basis.work.bottom),
+    };
+    let rect = place_app_menu(anchor_x, glass_stub, (model::WIDTH, height), basis.scale, host::size_on(host::active(cx), cx), basis.work, edge);
     if cx.global::<MenuHost>().rect == rect {
         return;
     }
@@ -280,7 +302,12 @@ fn watch_once(serial: u64, cx: &mut App) -> bool {
         close(CloseCause::FullScreen, cx);
         return false;
     }
-    let now = popup_win::anchor_basis(cx).map(|(scale, work, glass)| Basis { scale, work, glass_top: if host::vertical(cx) { glass.left } else { glass.top } });
+    let edge = host::middle_edge(cx);
+    let now = popup_win::anchor_basis(cx).map(|(scale, work, glass)| Basis {
+        scale,
+        work,
+        glass_top: if edge == rf_win::dock::layout::DockEdge::Left { glass.right } else if host::middle_vertical(cx) { glass.left } else { glass.top },
+    });
     if then.is_some_and(|t| basis_changed(&t, now)) {
         close(CloseCause::LayoutChanged, cx);
         return false;

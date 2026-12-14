@@ -619,7 +619,7 @@ impl MiddleIsland {
     /// gesture lived only in the right island's strip, so this row's "Çift tık" promised something the middle island never did
     /// (issue 1835). The icons stand still either way, so the magnified row is unchanged.
     fn pressed_at(&mut self, at: Point<Pixels>, clicks: usize, cx: &mut Context<Self>) {
-        let at = if host::vertical(cx) { point(at.y, at.x) } else { at };
+        let at = if host::middle_vertical(cx) { point(at.y, at.x) } else { at };
         let k = host::size_on(self.mon, cx);
         let point = (f32::from(at.x) / k, f32::from(at.y) / k);
         if shows_desktop(clicks, self.last_glass, &self.last_icons, point) {
@@ -632,7 +632,7 @@ impl MiddleIsland {
     /// icon in the hand is first moved to where the button came up, so that a release well outside the dock (the moves out there are not
     /// delivered) puts it back instead of dropping it at the last place it was seen.
     fn released_at(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let at = if host::vertical(cx) { point(at.y, at.x) } else { at };
+        let at = if host::middle_vertical(cx) { point(at.y, at.x) } else { at };
         let k = host::size_on(self.mon, cx);
         let now = self.now_ms();
         if let Some(d) = self.drag.as_mut() {
@@ -654,7 +654,7 @@ impl MiddleIsland {
 
     /// A button went down on the icon `ix`: it dips until the button is up (`released`).
     fn item_pressed(&mut self, ix: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let at = if host::vertical(cx) { point(at.y, at.x) } else { at };
+        let at = if host::middle_vertical(cx) { point(at.y, at.x) } else { at };
         let k = host::size_on(self.mon, cx);
         self.press_at = Some((ix, f32::from(at.x) / k, f32::from(at.y) / k));
         self.swallow_click = false;
@@ -750,7 +750,7 @@ impl MiddleIsland {
             return;
         }
         let Some(mut glass) = host::visible_glass_rect_on(self.mon, Kind::Middle, cx) else { return };
-        let edge = host::dock_edge(cx);
+        let edge = host::middle_edge(cx);
         glass = rf_win::dock::layout::edge_axes(glass, edge);
         let unit = host::env_on(self.mon, cx).unit();
         let thin = compact && sq.grow == 0.0;
@@ -781,7 +781,7 @@ impl MiddleIsland {
     fn icon_anchor_x(&self, ix: usize, cx: &App) -> Option<f32> {
         let &(x, w) = self.rest_items.get(ix)?;
         let glass = host::visible_glass_rect_on(self.mon, Kind::Middle, cx)?;
-        Some(screen_center_x(if host::vertical(cx) { glass.top } else { glass.left }, x, w, host::env_on(self.mon, cx).unit()))
+        Some(screen_center_x(if host::middle_vertical(cx) { glass.top } else { glass.left }, x, w, host::env_on(self.mon, cx).unit()))
     }
 
     /// The wheel was turned over item `ix`: a running app's own sound level goes a step up or down for each notch (issue 21: "control
@@ -911,13 +911,13 @@ impl MiddleIsland {
     /// with Shift held - opens the dock's menu (`island_menu`: Task Manager, the dock's quick switches). Without Shift, a click on an
     /// icon (or its running mark) opens that app's menu.
     fn row_right_click(&mut self, at: Point<Pixels>, shift: bool, cx: &mut Context<Self>) {
-        let at = if host::vertical(cx) { point(at.y, at.x) } else { at };
+        let at = if host::middle_vertical(cx) { point(at.y, at.x) } else { at };
         if self.right.row_up() || self.drag.is_some() {
             return;
         }
         let open_glass = |me: &Self, cx: &mut App| {
             let Some((x, y)) = rf_win::dock::panel::cursor() else { return };
-            let x = if host::vertical(cx) { y } else { x };
+            let x = if host::middle_vertical(cx) { y } else { x };
             super::island_menu::open(
                 super::island_menu::MenuRequest {
                     kind: host::Kind::Middle,
@@ -1132,7 +1132,7 @@ impl MiddleIsland {
     /// held).
     fn drag_pointer(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
         let k = host::size_on(self.mon, cx);
-        let pos = if host::vertical(cx) { point(ev.position.y, ev.position.x) } else { ev.position };
+        let pos = if host::middle_vertical(cx) { point(ev.position.y, ev.position.x) } else { ev.position };
         let (x, y) = (f32::from(pos.x) / k, f32::from(pos.y) / k);
         let left = ev.pressed_button == Some(MouseButton::Left);
         if self.drag.is_none() {
@@ -1156,7 +1156,7 @@ impl MiddleIsland {
         }
         let now = self.now_ms();
         // the magnification follows the icon in the hand as it follows the pointer; it was held where the button went down
-        let margin = host::insets_on(self.mon, Kind::Middle, cx).margins[if host::vertical(cx) { 1 } else { 0 }];
+        let margin = host::insets_on(self.mon, Kind::Middle, cx).margins[if host::middle_vertical(cx) { 1 } else { 0 }];
         let bx = (f32::from(pos.x) - margin) / k;
         let bell_moved = self.pointer_x.is_none_or(|old| (old - bx).abs() > 0.25);
         self.pointer_x = Some(bx);
@@ -1372,13 +1372,49 @@ impl Render for MiddleIsland {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let env = host::env_on(self.mon, cx);
         let mon = self.mon;
-        let vertical = host::vertical(cx);
+        let vertical = host::middle_vertical(cx);
         let physical = |b: [f32; 4]| if vertical { [b[1], b[0], b[3], b[2]] } else { b };
         // the dock's size factor: the arithmetic below is in dock units, a length is drawn as units times `k`
         let k = env.size;
         let u = move |v: f32| px(v * k);
         // the palette follows the tone (what is behind the glass), the fill below it is the island's own while the glass is not running
         let (pal, fallback) = super::host::frame_palette(&self.glass, window);
+
+        // Collapsed Android-inspired Edge Handle: thin translucent pill on the chosen Left/Right screen edge.
+        if host::edge_panel_collapsed(mon, cx) {
+            let inset = host::insets_on(mon, Kind::Middle, cx);
+            let [ml, mt, mr, mb] = inset.margins;
+            let size = window.viewport_size();
+            let (pw, ph) = (f32::from(size.width), f32::from(size.height));
+            let gw = (pw - ml - mr).max(2.0);
+            let gh = (ph - mt - mb).max(20.0);
+            let glass_px = [ml * env.scale, mt * env.scale, gw * env.scale, gh * env.scale];
+            let r = (gw * 0.5).max(2.0);
+            let parts = hit::parts(glass_px, r * env.scale, &[], (pw * env.scale).round() as i32, (ph * env.scale).round() as i32);
+            host::set_middle_frame(mon, &self.glass, glass_px, parts, cx);
+            let rim = if pal.mix < 0.5 { gpui_kit::rgba(0xFFFFFF44) } else { gpui_kit::rgba(0x00000033) };
+            let grip = if pal.mix < 0.5 { gpui_kit::rgba(0xFFFFFF88) } else { gpui_kit::rgba(0x00000066) };
+            return div()
+                .size_full()
+                .relative()
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(ml))
+                        .top(px(mt))
+                        .w(px(gw))
+                        .h(px(gh))
+                        .rounded(px(r))
+                        .when(fallback, |d| d.bg(pal.fallback_fill().hsla()))
+                        .border_1()
+                        .border_color(rim)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().w(px((gw * 0.42).max(2.0))).h(px((gh * 0.48).max(16.0))).rounded_full().bg(grip)),
+                )
+                .into_any_element();
+        }
         let strength = cx.global::<Settings>().dock_magnify.strength();
         // (a file drag that ended or left the window without a drop on an icon: the magnification it held goes)
         if self.drag_over && !cx.has_active_drag() {
@@ -1796,6 +1832,7 @@ impl Render for MiddleIsland {
                     }))
                     .children(cells),
             )
+            .into_any_element()
     }
 }
 
