@@ -147,6 +147,10 @@ pub fn fallback_fill(dark: bool) -> Tint {
     // (when glass is turned off via `RUSTYFILES_NO_BACKDROP` or the "solid background" switch this fill is the island's look for good,
     // so make it opaque)
     let plain = !crate::settings::glass_available() || plain();
+    if !plain && crate::settings::theme_override() == crate::settings::ThemePref::Translucent {
+        let alpha = crate::settings::translucent_opacity();
+        return if dark { Tint::new(0x16181D, alpha) } else { Tint::new(0xF4F6FA, alpha) };
+    }
     if dark { Tint::new(0x1C1C1E, if plain { 1.0 } else { 0.72 }) } else { Tint::new(0xF5F5F7, if plain { 1.0 } else { 0.78 }) }
 }
 

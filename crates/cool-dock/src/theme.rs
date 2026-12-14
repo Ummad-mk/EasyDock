@@ -201,6 +201,49 @@ impl Palette {
         }
     }
 
+    /// Windows Translucent Taskbar / Acrylic style: frosted see-through surfaces with crisp specular borders and adaptive text.
+    pub fn translucent(dark: bool, opacity: f32) -> Self {
+        let base = if dark { Self::dark() } else { Self::light() };
+        let alpha = opacity.clamp(0.15, 0.85);
+        let card_alpha = (alpha + 0.30).clamp(0.48, 0.88);
+        let bar_alpha = (alpha + 0.14).clamp(0.30, 0.82);
+        if dark {
+            Self {
+                window_bg: hexa(0x16181D, alpha),
+                titlebar_bg: hexa(0x16181D, 0.0),
+                sidebar_bg: hexa(0x16181D, (alpha * 0.65).clamp(0.10, 0.55)),
+                content_bg: hexa(0x121418, alpha),
+                address_bg: hexa(0x22252C, bar_alpha),
+                toolbar_bg: hexa(0x1E2127, bar_alpha),
+                card_bg: hexa(0x1E2026, card_alpha),
+                bar_bg: hexa(0x1C1E24, bar_alpha),
+                tile_bg: hexa(0xFFFFFF, 0.08),
+                tile_hover: hexa(0xFFFFFF, 0.14),
+                border: hexa(0xFFFFFF, 0.18),
+                divider: hexa(0xFFFFFF, 0.12),
+                liquid: true,
+                ..base
+            }
+        } else {
+            Self {
+                window_bg: hexa(0xF4F6FA, alpha),
+                titlebar_bg: hexa(0xF4F6FA, 0.0),
+                sidebar_bg: hexa(0xF4F6FA, (alpha * 0.65).clamp(0.10, 0.55)),
+                content_bg: hexa(0xFFFFFF, alpha),
+                address_bg: hexa(0xFFFFFF, bar_alpha),
+                toolbar_bg: hexa(0xF8FAFC, bar_alpha),
+                card_bg: hexa(0xFFFFFF, card_alpha),
+                bar_bg: hexa(0xF6F8FB, bar_alpha),
+                tile_bg: hexa(0xFFFFFF, 0.45),
+                tile_hover: hexa(0xFFFFFF, 0.65),
+                border: hexa(0x000000, 0.14),
+                divider: hexa(0x000000, 0.10),
+                liquid: true,
+                ..base
+            }
+        }
+    }
+
     /// The shade of every other row with Settings → "Alternating row colors": a faint wash of the text color, so it shows on any
     /// theme, light, dark or the user's own.
     pub fn stripe(&self) -> Hsla {
@@ -213,10 +256,15 @@ impl Palette {
     }
 
     pub fn for_window(window: &Window) -> Self {
-        let mut p = match crate::settings::theme_override() {
+        let theme_pref = crate::settings::theme_override();
+        let mut p = match theme_pref {
             crate::settings::ThemePref::Light => Self::light(),
             crate::settings::ThemePref::Dark => Self::dark(),
             crate::settings::ThemePref::Black => Self::black(),
+            crate::settings::ThemePref::Translucent => {
+                let dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+                Self::translucent(dark, crate::settings::translucent_opacity())
+            }
             crate::settings::ThemePref::System => match window.appearance() {
                 WindowAppearance::Dark | WindowAppearance::VibrantDark => Self::dark(),
                 _ => Self::light(),
@@ -231,7 +279,7 @@ impl Palette {
             let material = light_explorer_uses_material();
             apply_explorer_light(&mut p, window.is_window_active(), material);
         }
-        if crate::settings::solid_backdrop() {
+        if crate::settings::solid_backdrop() && theme_pref != crate::settings::ThemePref::Translucent {
             // "Solid" material: Windows 11's plain window color instead of Mica
             p.window_bg = if p.dark { hex(0x202020) } else { hex(0xF3F3F3) };
         }
