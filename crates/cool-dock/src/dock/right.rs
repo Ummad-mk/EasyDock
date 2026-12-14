@@ -1018,6 +1018,47 @@ impl Render for RightIsland {
 
         // the bell's badge: the count of notifications, while there are any (issue 1953)
         let badge = super::notif_state::badge(cx);
+
+        // Compact idle Dynamic-Island-style Top-Center Pill when split mode is active and not hovered.
+        if super::host::top_pill_collapsed(mon, cx) {
+            let tp = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_top_pill).unwrap_or_default();
+            let inset = super::host::insets_on(mon, Kind::Right, cx);
+            let [ml, mt, mr, mb] = inset.margins;
+            let rim = if pal.mix < 0.5 { gpui_kit::rgba(0xFFFFFF38) } else { gpui_kit::rgba(0x00000028) };
+            let dot_color = if badge.is_some_and(|n| n > 0) {
+                gpui_kit::rgb(super::host::env_on(mon, cx).accent)
+            } else if pal.mix < 0.5 {
+                gpui_kit::rgba(0xFFFFFF66)
+            } else {
+                gpui_kit::rgba(0x00000044)
+            };
+            return div()
+                .size_full()
+                .pl(px(ml))
+                .pt(px(mt))
+                .pr(px(mr))
+                .pb(px(mb))
+                .child(
+                    h_flex()
+                        .size_full()
+                        .rounded_full()
+                        .when(fallback, |d| d.bg(pal.fallback_fill().hsla()))
+                        .border_1()
+                        .border_color(rim)
+                        .px(px(12.0))
+                        .gap(px(8.0))
+                        .items_center()
+                        .justify_center()
+                        .text_color(pal.text().hsla())
+                        .when(tp.show_clock_in_idle, |d| {
+                            d.child(div().text_size(px(12.0)).font_weight(FontWeight::MEDIUM).child(self.lines.time.clone()))
+                        })
+                        .when(tp.show_notif_dot_in_idle, |d| {
+                            d.child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(dot_color))
+                        }),
+                )
+                .into_any_element();
+        }
         let (network_icon, volume_icon) = (super::sysstate::network_icon(cx), super::sysstate::volume_icon(cx));
 
         // the island's own buttons, in the user's order (none on a secondary monitor's island, and none when the user hid them all)
@@ -1148,6 +1189,7 @@ impl Render for RightIsland {
                     )
                 }),
         )
+        .into_any_element()
     }
 }
 

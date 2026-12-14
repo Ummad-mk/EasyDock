@@ -231,9 +231,17 @@ impl Hooks for StartHooks {
     fn size(&self, cx: &App) -> (f32, f32) {
         // 720 where the room above the island allows it, else all of that room (the window is placed from this; `geo::place` also
         // keeps it inside the work area)
+        let edge = host::side_edge(cx);
         let room = host::monitor_work(cx)
             .zip(host::visible_glass_rect(Kind::Left, cx))
-            .map(|((scale, work), glass)| if host::vertical(cx) { work.height() as f32 / scale } else { rf_win::dock::startpage::room_above(glass.top, work.top, scale, geo::GAP) });
+            .map(|((scale, work), glass)| match edge {
+                rf_win::dock::layout::DockEdge::Top => {
+                    let gap = rf_win::dock::layout::px(geo::GAP, scale);
+                    (work.bottom - glass.bottom - gap).max(1) as f32 / scale
+                }
+                rf_win::dock::layout::DockEdge::Right | rf_win::dock::layout::DockEdge::Left => work.height() as f32 / scale,
+                rf_win::dock::layout::DockEdge::Bottom => rf_win::dock::startpage::room_above(glass.top, work.top, scale, geo::GAP),
+            });
         (START_SIZE.0, room.map_or(START_SIZE.1, rf_win::dock::startpage::panel_height))
     }
     fn redraw(&self, cx: &mut App) {
@@ -546,15 +554,23 @@ fn open_panel(id: PanelId, cx: &mut App) {
     // the tone is the glass of the island of the active monitor (the panel's own slot remembers the home dock's)
     let island = host::island_glass(kind, cx).unwrap_or_else(|| slot.island.clone());
     let other = p.open.filter(|o| *o != id);
+    // In split mode, opening a top-pill panel (e.g. Start via Win key) expands the Top-Center Pill first so it anchors cleanly.
+    let active_mon = host::active(cx);
+    if host::top_pill_collapsed(active_mon, cx) {
+        host::set_top_pill_open(active_mon, true, cx);
+    }
     let Some(glass) = host::visible_glass_rect(kind, cx) else { return };
     let dark = dark_now(&island);
+    let edge = host::side_edge(cx);
     // A panel that grows out of its island (with the setting on) has a window as big as the grown glass; see grow_host.rs.
     let size = hooks.size(cx);
-    let panel_rect = geo::place_on_edge(glass, size, scale, side, work, host::dock_edge(cx));
+    let panel_rect = geo::place_on_edge(glass, size, scale, side, work, edge);
     // (not where the grown glass would lie under another island: that screen opens the panel the ordinary way, see `grow_host::fits`)
-    let grow_cfg = grow_host::config(id, kind, cx).filter(|_| !host::vertical(cx)).filter(|cfg| grow_host::fits(*cfg, glass, panel_rect, scale, cx));
+    let grow_cfg = grow_host::config(id, kind, cx)
+        .filter(|_| !host::vertical(cx) && edge != rf_win::dock::layout::DockEdge::Top)
+        .filter(|cfg| grow_host::fits(*cfg, glass, panel_rect, scale, cx));
     // (a panel that grows gives up its own bottom row, the island's row is its bottom row: placed with the smaller height)
-    let panel_rect = grow_cfg.map_or(panel_rect, |cfg| geo::place_on_edge(glass, grow_host::panel_size(cfg, size), scale, side, work, host::dock_edge(cx)));
+    let panel_rect = grow_cfg.map_or(panel_rect, |cfg| geo::place_on_edge(glass, grow_host::panel_size(cfg, size), scale, side, work, edge));
     // pressed again while the panel shrinks back into its island: the motion turns round and the panel keeps what it shows
     let reversal = grow_cfg.is_some() && grow_host::is_closing(id, cx);
     let grown = grow_cfg.and_then(|cfg| grow_host::prepare(grow_host::Prep { id, cfg, side, island_glass: glass, panel: panel_rect, hwnd, island: island.clone(), dark, scale }, cx));
@@ -605,7 +621,7 @@ fn open_panel(id: PanelId, cx: &mut App) {
     }
     // the rectangle again: opening may have changed what the panel wants to show (its height)
     let size = hooks.size(cx);
-    let panel_rect = geo::place_on_edge(glass, grow_cfg.map_or(size, |cfg| grow_host::panel_size(cfg, size)), scale, side, work, host::dock_edge(cx));
+    let panel_rect = geo::place_on_edge(glass, grow_cfg.map_or(size, |cfg| grow_host::panel_size(cfg, size)), scale, side, work, edge);
     let grown = grow_cfg.and_then(|cfg| grow_host::prepare(grow_host::Prep { id, cfg, side, island_glass: glass, panel: panel_rect, hwnd, island: island.clone(), dark, scale }, cx));
     let rect = grown.unwrap_or(panel_rect);
     {
@@ -703,13 +719,14 @@ fn refit(id: PanelId, size: Option<(f32, f32)>, cx: &mut App) {
     // The islands may have moved since the panel opened (a pinned or launched app widens the middle island): the grown glass is checked
     // again against them, with the same rule the opening used. One that now lies under another island cannot stay: the panel is put
     // away at once (a deferred close: this can run inside the panel's own update, which must not be re-entered).
+    let edge = host::side_edge(cx);
     if let Some(cfg) = grow_cfg
-        && !grow_host::fits(cfg, glass, geo::place_on_edge(glass, size, scale, side, work, host::dock_edge(cx)), scale, cx)
+        && !grow_host::fits(cfg, glass, geo::place_on_edge(glass, size, scale, side, work, edge), scale, cx)
     {
         cx.defer(|cx| close(CloseCause::LayoutChanged, cx));
         return;
     }
-    let panel_rect = geo::place_on_edge(glass, grow_cfg.map_or(size, |cfg| grow_host::panel_size(cfg, size)), scale, side, work, host::dock_edge(cx));
+    let panel_rect = geo::place_on_edge(glass, grow_cfg.map_or(size, |cfg| grow_host::panel_size(cfg, size)), scale, side, work, edge);
     let grown = grow_cfg.and_then(|cfg| {
         let dark = dark_now(&island);
         grow_host::prepare(grow_host::Prep { id, cfg, side, island_glass: glass, panel: panel_rect, hwnd, island, dark, scale }, cx)
