@@ -91,7 +91,7 @@ pub fn open_window(cx: &mut App) {
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("Cool Dock Settings".into()),
+            title: Some("EasyDock Settings".into()),
             appears_transparent: true,
             ..Default::default()
         }),

@@ -245,12 +245,15 @@ pub fn run_dock() {
         std::process::exit(shell::probe::run());
     }
     if std::env::args().nth(1).as_deref().is_some_and(|a| a == "--settings" || a.starts_with("--settings=")) {
+        if rf_win::single_instance::send_to(dock::control::APP, "settings") {
+            return;
+        }
         run_settings_app();
         return;
     }
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    rf_win::window::set_app_id("com.cooldock.app");
+    rf_win::window::set_app_id("com.easydock.app");
     rf_win::shell::suppress_critical_error_dialogs();
     rf_win::thumbs::keep_gdiplus_alive();
 

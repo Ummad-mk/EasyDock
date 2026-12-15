@@ -6,12 +6,8 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "cool-dock"
+name = "EasyDock"
 path = "src/main.rs"
-
-[[bin]]
-name = "cool-dock-settings"
-path = "src/settings_bin.rs"
 
 [dependencies]
 rf-core.workspace = true
