@@ -274,7 +274,7 @@ pub(super) fn start(cx: &mut App) {
 
 /// Starts, refreshes, or tears down the backdrop tasks when `dock_maximized_backdrop` or related dock settings change (issue 1065).
 pub(super) fn on_settings(cx: &mut App) {
-    let want_on = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_maximized_backdrop.is_on());
+    let want_on = !super::host::split_mode(cx) && cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_maximized_backdrop.is_on());
     match lifecycle_action(want_on, cx.has_global::<BackdropHost>()) {
         LifecycleAction::Start => start_running(cx),
         LifecycleAction::Refresh => {
