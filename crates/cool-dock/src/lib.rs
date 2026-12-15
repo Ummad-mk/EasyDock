@@ -244,6 +244,9 @@ pub fn run_dock() {
     if std::env::args().nth(1).as_deref() == Some(shell::probe::ARG) {
         std::process::exit(shell::probe::run());
     }
+    if std::env::args().nth(1).as_deref() == Some("--beside-guard") {
+        std::process::exit(rf_shellguard::run_beside_cli(std::env::args_os().skip(1)));
+    }
     if std::env::args().nth(1).as_deref().is_some_and(|a| a == "--settings" || a.starts_with("--settings=")) {
         if rf_win::single_instance::send_to(dock::control::APP, "settings") {
             return;

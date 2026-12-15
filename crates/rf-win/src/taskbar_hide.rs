@@ -97,9 +97,19 @@ pub struct Config {
     pub band_known: bool,
 }
 
-/// Where the guard is expected: next to the running program.
+/// Where the guard is expected: `rustyfiles-shellguard.exe` next to the running program if present,
+/// otherwise the running program itself (which self-hosts `--beside-guard`).
 pub fn guard_next_to_exe() -> PathBuf {
-    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(GUARD_FILE))).unwrap_or_else(|| PathBuf::from(GUARD_FILE))
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sidecar = dir.join(GUARD_FILE);
+            if sidecar.is_file() {
+                return sidecar;
+            }
+        }
+        return exe;
+    }
+    PathBuf::from(GUARD_FILE)
 }
 
 fn now_ms() -> u64 {

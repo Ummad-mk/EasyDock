@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 rf-core.workspace = true
 rf-win.workspace = true
+rf-shellguard.workspace = true
 gpui-kit.workspace = true
 gpui-pre-windows = "0.3.11"
 anyhow.workspace = true
