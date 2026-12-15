@@ -20,7 +20,22 @@ use crate::settings_view::{
 };
 use crate::theme::{self, Palette};
 
-pub const SETTINGS_APP: &str = "cool-dock-settings";
+pub const SETTINGS_APP: &str = "easydock-settings";
+
+fn app_logo_image() -> Option<std::sync::Arc<gpui::RenderImage>> {
+    static LOGO: std::sync::OnceLock<Option<std::sync::Arc<gpui::RenderImage>>> = std::sync::OnceLock::new();
+    LOGO.get_or_init(|| {
+        let bytes = include_bytes!("../../../assests/EasyDock.png");
+        let dyn_img = image::load_from_memory(bytes).ok()?;
+        let resized = dyn_img.resize_exact(128, 128, image::imageops::FilterType::Lanczos3);
+        let mut rgba = resized.into_rgba8();
+        for p in rgba.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        Some(std::sync::Arc::new(gpui::RenderImage::new(vec![image::Frame::new(rgba)])))
+    })
+    .clone()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
@@ -77,7 +92,8 @@ pub struct SettingsAppView {
 }
 
 impl SettingsAppView {
-    fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, _cx: &mut Context<Self>) -> Self {
+        crate::look::window::apply_app_icon(window);
         Self { category: Category::Layout, scroll: ScrollHandle::new() }
     }
 }
@@ -104,7 +120,7 @@ pub fn open_window(cx: &mut App) {
 pub fn run_settings_app() {
     crate::background::DOCK_PROCESS.store(false, Ordering::Relaxed);
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).try_init();
-    rf_win::window::set_app_id("com.cooldock.settings");
+    rf_win::window::set_app_id("com.easydock.app");
 
     let (guard, mut rx) = match rf_win::single_instance::acquire_app(SETTINGS_APP, "focus") {
         rf_win::single_instance::Role::Forwarded => return,
@@ -560,6 +576,9 @@ impl Render for SettingsAppView {
                 }))
         });
 
+        let logo_small = app_logo_image().map(|im| gpui_kit::img(im).size(px(18.)).rounded(px(4.)).into_any_element());
+        let logo_hero = app_logo_image().map(|im| gpui_kit::img(im).size(px(34.)).rounded(px(8.)).into_any_element());
+
         v_flex()
             .size_full()
             .bg(p.window_bg)
@@ -569,7 +588,7 @@ impl Render for SettingsAppView {
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(Icon::new(L::PanelBottom).size(px(14.)).text_color(p.accent))
+                        .children(logo_small.or_else(|| Some(Icon::new(L::PanelBottom).size(px(14.)).text_color(p.accent).into_any_element())))
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("EasyDock Settings")),
                 ),
             )
@@ -587,6 +606,21 @@ impl Render for SettingsAppView {
                             .bg(p.sidebar_bg)
                             .border_r_1()
                             .border_color(p.divider)
+                            .child(
+                                h_flex()
+                                    .px_2()
+                                    .pt_1()
+                                    .pb_3()
+                                    .gap_3()
+                                    .items_center()
+                                    .children(logo_hero)
+                                    .child(
+                                        v_flex()
+                                            .gap_0p5()
+                                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyDock"))
+                                            .child(div().text_xs().text_color(p.text_secondary).child(format!("v{}", env!("CARGO_PKG_VERSION")))),
+                                    ),
+                            )
                             .children(nav),
                     )
                     .child(
