@@ -228,6 +228,8 @@ pub struct Keys {
     pub desktop_live_wallpaper: bool,
     pub theme: crate::settings::ThemePref,
     pub translucent_opacity_pct: u8,
+    pub opaque: bool,
+    pub adaptive_tone: bool,
     pub layout_mode: crate::settings::DockLayoutMode,
     pub edge_side: crate::settings::EdgePanelSide,
     pub edge_handle: [u16; 5],
@@ -280,6 +282,8 @@ impl Keys {
             desktop_live_wallpaper: s.desktop_live_wallpaper,
             theme: s.theme,
             translucent_opacity_pct: (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u8,
+            opaque: s.dock_opaque || s.dock_performance,
+            adaptive_tone: s.dock_adaptive_tone,
             layout_mode: s.dock_layout_mode,
             edge_side: s.dock_edge_panel.side,
             edge_handle: [

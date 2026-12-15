@@ -132,6 +132,8 @@ impl Env {
 
 static PLAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ACRYLIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TRANSLUCENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TRANSLUCENT_OPACITY_PCT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(38);
 
 /// Settings > Dock > "Solid background" (issue 113): the islands paint an opaque fill and have no glass.
 pub fn plain() -> bool {
@@ -149,6 +151,59 @@ pub fn acrylic() -> bool {
 
 pub fn set_acrylic(on: bool) {
     ACRYLIC.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Settings > Appearance > "Translucent" theme: renders dock islands, Top Pill, and flyout panels with clear tinted glass.
+pub fn translucent() -> bool {
+    TRANSLUCENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_translucent(on: bool) {
+    TRANSLUCENT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Translucent/Acrylic surface opacity (`0.15..=0.85`) synced to dock islands, pill, and flyout panels.
+pub fn translucent_opacity() -> f32 {
+    (TRANSLUCENT_OPACITY_PCT.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0).clamp(0.15, 0.85)
+}
+
+pub fn set_translucent_opacity(opacity: f32) {
+    let pct = (opacity.clamp(0.15, 0.85) * 100.0).round() as u8;
+    TRANSLUCENT_OPACITY_PCT.store(pct, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Computes HyperGlass shader parameters (`acrylic` intensity and overall `opacity`) for the active surface mode.
+pub fn glass_effects_for(acrylic_on: bool, translucent_on: bool, opacity: f32) -> rf_win::glass::GlassEffects {
+    let norm = ((opacity.clamp(0.15, 0.85) - 0.15) / 0.70).clamp(0.0, 1.0);
+    if acrylic_on {
+        rf_win::glass::GlassEffects { acrylic: 1.0, opacity: (0.72 + 0.28 * norm).clamp(0.72, 1.0), ..Default::default() }
+    } else if translucent_on {
+        rf_win::glass::GlassEffects { acrylic: 0.32, opacity: (0.52 + 0.48 * norm).clamp(0.52, 1.0), ..Default::default() }
+    } else {
+        rf_win::glass::GlassEffects::default()
+    }
+}
+
+/// Active HyperGlass shader parameters for dock islands, Top Pill, and flyout popups.
+pub fn glass_effects_for_active() -> rf_win::glass::GlassEffects {
+    glass_effects_for(acrylic(), translucent(), translucent_opacity())
+}
+
+/// Subtle surface tint painted over live glass when Translucent or Acrylic is active so opacity slider changes apply visibly.
+pub fn glass_wash(dark: bool) -> Option<Tint> {
+    if plain() {
+        return None;
+    }
+    let op = translucent_opacity();
+    if acrylic() {
+        let a = (op * 0.48).clamp(0.08, 0.42);
+        Some(if dark { Tint::new(0x1C1F26, a) } else { Tint::new(0xF6F8FC, a) })
+    } else if translucent() {
+        let a = (op * 0.40).clamp(0.06, 0.34);
+        Some(if dark { Tint::new(0x16181D, a) } else { Tint::new(0xF4F6FA, a) })
+    } else {
+        None
+    }
 }
 
 /// The island's own fill, painted only while the glass is not running (starting, failed): dark 0x1C1C1E at 72 %, light 0xF5F5F7 at

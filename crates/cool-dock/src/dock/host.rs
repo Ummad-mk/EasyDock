@@ -1069,11 +1069,13 @@ pub(super) fn force_active(mon: MonId, cx: &mut App) {
 /// rounded translucent fill, so the dock is never invisible. The colours are the island's palette at this moment (see `tone.rs`);
 /// `size` is the dock's size factor (the lengths here are dock units).
 pub fn island_box(pal: Palette, fallback: bool, size: f32) -> Div {
+    let wash = (!fallback).then(|| super::look::glass_wash(pal.mix < 0.5)).flatten();
     div()
         .size_full()
         .text_size(px(13. * size))
         .text_color(pal.text().hsla())
         .when(fallback, |d| d.bg(pal.fallback_fill().hsla()).rounded(px(radius() * size)))
+        .when_some(wash, |d, w| d.bg(w.hsla()).rounded(px(radius() * size)))
 }
 
 /// What a view needs of its island's glass for one frame: the palette now, and a request for another frame while the foreground is
@@ -2475,14 +2477,21 @@ fn wake_glass_poll(cx: &mut App) {
 /// engine and attaching it again restyle the window, and inside an update of the app GPUI could not take the messages that brings).
 fn apply_theme_effects(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
-    let on = host.prefs.theme == crate::settings::ThemePref::Acrylic;
-    super::look::set_acrylic(on);
+    let acrylic = host.prefs.theme == crate::settings::ThemePref::Acrylic;
+    let translucent = host.prefs.theme == crate::settings::ThemePref::Translucent;
+    let opacity = f32::from(host.prefs.opacity_pct.clamp(15, 85)) / 100.0;
+    super::look::set_acrylic(acrylic);
+    super::look::set_translucent(translucent);
+    super::look::set_translucent_opacity(opacity);
     let glasses: Vec<Rc<RefCell<IslandGlass>>> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| p.glass.clone())).collect();
     cx.spawn(async move |cx| {
         for g in glasses {
             g.borrow_mut().refresh_theme_effects();
         }
-        let _ = cx.update(crate::shell::cover::refresh_dock_windows);
+        let _ = cx.update(|cx| {
+            crate::shell::cover::refresh_dock_windows(cx);
+            cx.refresh_windows();
+        });
     })
     .detach();
 }
@@ -2973,6 +2982,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     // (before the islands are made: each glass takes the switch when it is made)
     super::look::set_plain(prefs.opaque);
     super::look::set_acrylic(prefs.theme == crate::settings::ThemePref::Acrylic);
+    super::look::set_translucent(prefs.theme == crate::settings::ThemePref::Translucent);
+    super::look::set_translucent_opacity(f32::from(prefs.opacity_pct.clamp(15, 85)) / 100.0);
     super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);
     // the published calendar's events (`cal_feed.rs`): the cached copy at once, the network in the background
     super::cal_feed::sync(&cx.global::<Settings>().dock_calendar_url);

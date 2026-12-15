@@ -143,8 +143,12 @@ impl IslandGlass {
     }
 
     fn effective_effects(mut effects: GlassEffects) -> GlassEffects {
-        if super::look::acrylic() && effects.acrylic == 0.0 {
-            effects.acrylic = 1.0;
+        let theme_fx = super::look::glass_effects_for_active();
+        if effects.acrylic == 0.0 && theme_fx.acrylic > 0.0 {
+            effects.acrylic = theme_fx.acrylic;
+        }
+        if (effects.opacity - 1.0).abs() < 1e-4 && theme_fx.opacity < 1.0 {
+            effects.opacity = theme_fx.opacity;
         }
         effects
     }
@@ -161,10 +165,12 @@ impl IslandGlass {
         }
     }
 
-    /// Re-evaluates Acrylic shader intensity from the active theme without altering other effects.
+    /// Re-evaluates Translucent/Acrylic shader intensity and opacity from the active theme without altering other effects.
     pub fn refresh_theme_effects(&mut self) {
         let mut base = self.effects;
-        base.acrylic = if super::look::acrylic() { 1.0 } else { 0.0 };
+        let theme_fx = super::look::glass_effects_for_active();
+        base.acrylic = theme_fx.acrylic;
+        base.opacity = theme_fx.opacity;
         if base == self.effects {
             return;
         }
