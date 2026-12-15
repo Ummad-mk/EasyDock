@@ -51,8 +51,23 @@ pub fn settings_args() -> Vec<String> {
     vec!["--settings=general".to_string()]
 }
 
-/// Opens or focuses the in-process EasyDock Settings window.
+/// Launches or focuses the standalone `EasyDockHub.exe` desktop app, falling back to the
+/// in-process Hub window if the sibling executable is not present.
 pub fn open_dock_settings_app(cx: &mut gpui_kit::App) {
+    if rf_win::single_instance::send_to(crate::settings_app::SETTINGS_APP, "focus") {
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let hub_exe = exe.with_file_name("EasyDockHub.exe");
+        if hub_exe.is_file() {
+            std::thread::spawn(move || {
+                if let Err(e) = std::process::Command::new(hub_exe).spawn() {
+                    log::warn!("dock: cannot start EasyDockHub: {e}");
+                }
+            });
+            return;
+        }
+    }
     crate::settings_app::open_window(cx);
 }
 

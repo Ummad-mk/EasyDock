@@ -634,30 +634,6 @@ pub fn edge_panel_anim(mon: MonId, cx: &App) -> Option<f32> {
     h.dock(mon).map(|d| d.edge_anim)
 }
 
-pub fn wake_edge_panel(mon: MonId, cx: &mut App) {
-    set_edge_panel_open(mon, true, cx);
-}
-
-fn set_edge_panel_open(mon: MonId, open: bool, cx: &mut App) {
-    let changed = host_mut(cx).and_then(|h| {
-        if !h.prefs.split_mode() {
-            return None;
-        }
-        let d = h.dock_mut(mon)?;
-        if d.edge_open == open {
-            d.edge_leave_since = None;
-            return Some(false);
-        }
-        d.edge_open = open;
-        d.edge_hover_since = None;
-        d.edge_leave_since = None;
-        Some(true)
-    });
-    if changed == Some(true) {
-        animate_edge_panel(mon, open, cx);
-    }
-}
-
 /// Fast per-frame update for the split-mode Edge Panel or Top Pill inside its stable expanded swapchain window.
 fn apply_split_frame(mon: MonId, target_kind: Kind, cx: &mut App) {
     let Some(host) = host_mut(cx) else { return };
@@ -762,10 +738,6 @@ pub fn split_top_left_width(_mon: MonId, cx: &App) -> f32 {
     split_left_section_width(search) + layout::TOP_PILL_DIVIDER
 }
 
-pub fn wake_top_pill(mon: MonId, cx: &mut App) {
-    set_top_pill_open(mon, true, cx);
-}
-
 pub fn snap_top_pill_open(mon: MonId, cx: &mut App) {
     let changed = host_mut(cx).and_then(|h| {
         if !h.prefs.split_mode() {
@@ -831,26 +803,6 @@ fn animate_top_pill(mon: MonId, open: bool, cx: &mut App) {
         }
     })
     .detach();
-}
-
-pub fn set_top_pill_open(mon: MonId, open: bool, cx: &mut App) {
-    let changed = host_mut(cx).and_then(|h| {
-        if !h.prefs.split_mode() {
-            return None;
-        }
-        let d = h.dock_mut(mon)?;
-        if d.top_pill_open == open {
-            d.top_leave_since = None;
-            return Some(false);
-        }
-        d.top_pill_open = open;
-        d.top_hover_since = None;
-        d.top_leave_since = None;
-        Some(true)
-    });
-    if changed == Some(true) {
-        animate_top_pill(mon, open, cx);
-    }
 }
 
 pub fn size_drag_active(cx: &App) -> bool {
@@ -2393,6 +2345,7 @@ fn split_hover_step(cx: &mut App) -> bool {
     let edge_busy = super::app_menu::is_open(cx) || super::hover_preview::is_shown(cx);
     let top_busy = super::panel::is_open(cx) || super::island_menu::is_open(cx);
     let ep = host.prefs.edge_panel;
+    let tp = host.prefs.top_pill;
     let open_delay = Duration::from_millis(u64::from(ep.hover_open_ms));
     let close_delay = Duration::from_millis(u64::from(ep.hover_close_ms));
     let top_open_delay = Duration::from_millis(45);
@@ -2410,14 +2363,15 @@ fn split_hover_step(cx: &mut App) -> bool {
         let Some(geo) = geo else { continue };
         let is_active = id == active;
 
-        // 1. Edge Panel (Kind::Middle)
-        let mg = geo.glass(Kind::Middle);
+        // 1. Edge Panel (Kind::Middle): when closed, test against the stable Edge Handle rect so a closing glide cannot re-trigger itself.
+        let handle_g = layout::edge_handle_rect(mon_rect, side_left, ep.handle_width, ep.handle_height, ep.handle_offset_y, geo.scale);
         let pad = if d.edge_open { 16 } else { 6 };
         let edge_hot = if d.edge_open {
+            let mg = geo.glass(Kind::Middle);
             cx_px >= mg.left - pad && cx_px < mg.right + pad && cy_px >= mg.top - pad && cy_px < mg.bottom + pad
         } else {
-            let near_x = if side_left { cx_px >= mon_rect.left && cx_px <= mg.right + pad } else { cx_px >= mg.left - pad && cx_px <= mon_rect.right };
-            near_x && cy_px >= mg.top - pad && cy_px < mg.bottom + pad
+            let near_x = if side_left { cx_px >= mon_rect.left && cx_px <= handle_g.right + pad } else { cx_px >= handle_g.left - pad && cx_px <= mon_rect.right };
+            near_x && cy_px >= handle_g.top - pad && cy_px < handle_g.bottom + pad
         };
         let edge_kept = edge_busy && is_active;
         if !d.edge_open {
@@ -2443,12 +2397,16 @@ fn split_hover_step(cx: &mut App) -> bool {
             }
         }
 
-        // 2. Unified Top-Center Pill (Kind::Right)
-        let rg = geo.glass(Kind::Right);
-        let top_min_x = rg.left - 14;
-        let top_max_x = rg.right + 14;
+        // 2. Unified Top-Center Pill (Kind::Right): test against the compact idle pill while closed, and expanded pill while open.
+        let rg = if d.top_pill_open {
+            geo.glass(Kind::Right)
+        } else {
+            layout::top_pill_idle_rect(mon_rect, tp.idle_width, tp.idle_height, geo.side_unit)
+        };
+        let top_min_x = rg.left - if d.top_pill_open { 14 } else { 8 };
+        let top_max_x = rg.right + if d.top_pill_open { 14 } else { 8 };
         let top_min_y = mon_rect.top;
-        let top_max_y = rg.bottom + 16;
+        let top_max_y = rg.bottom + if d.top_pill_open { 16 } else { 8 };
         let top_hot = cx_px >= top_min_x && cx_px <= top_max_x && cy_px >= top_min_y && cy_px <= top_max_y;
         let top_kept = top_busy && is_active;
         if !d.top_pill_open {

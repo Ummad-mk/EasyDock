@@ -247,7 +247,16 @@ pub fn run_dock() {
     if std::env::args().nth(1).as_deref() == Some("--beside-guard") {
         std::process::exit(rf_shellguard::run_beside_cli(std::env::args_os().skip(1)));
     }
-    if std::env::args().nth(1).as_deref().is_some_and(|a| a == "--settings" || a.starts_with("--settings=")) {
+    if std::env::args().nth(1).as_deref().is_some_and(|a| a == "--hub" || a == "--settings" || a.starts_with("--settings=")) {
+        if rf_win::single_instance::send_to(settings_app::SETTINGS_APP, "focus") {
+            return;
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            let hub_exe = exe.with_file_name("EasyDockHub.exe");
+            if hub_exe.is_file() && std::process::Command::new(hub_exe).spawn().is_ok() {
+                return;
+            }
+        }
         if rf_win::single_instance::send_to(dock::control::APP, "settings") {
             return;
         }

@@ -95,12 +95,27 @@ pub fn is_running() -> bool {
     rf_win::single_instance::send_to(APP, "ping")
 }
 
+/// Resolves the dock binary to spawn: when invoked from `EasyDockHub.exe`, launches the sibling `EasyDock.exe`.
+pub(crate) fn dock_target_exe(current: &std::path::Path) -> std::path::PathBuf {
+    let is_hub = current
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("easydockhub") || s.eq_ignore_ascii_case("cool-dock-settings"));
+    if is_hub {
+        let sibling = current.with_file_name("EasyDock.exe");
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+    current.to_path_buf()
+}
+
 /// Starts the process. It outlives this one (its own process group, no console).
 fn start_process() -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    let exe = std::env::current_exe()?;
+    let exe = dock_target_exe(&std::env::current_exe()?);
     std::process::Command::new(exe)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -108,6 +123,17 @@ fn start_process() -> std::io::Result<()> {
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
         .spawn()
         .map(|_| ())
+}
+
+/// Launches or restarts the standalone `EasyDock.exe` process from `EasyDockHub`.
+pub fn launch_or_restart_dock() {
+    std::thread::spawn(|| {
+        if is_running() {
+            let _ = rf_win::single_instance::send_to(APP, "restart");
+        } else if let Err(e) = start_process() {
+            log::warn!("dock: cannot launch EasyDock.exe: {e}");
+        }
+    });
 }
 
 /// One decision at a time (the start-up thread and the settings thread may both come here).

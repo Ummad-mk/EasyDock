@@ -455,7 +455,13 @@ fn read_order(cx: &mut App) {
 /// The right island's visible glass and the device px per dock unit (the monitor's scale times the dock's size): what the strip's cells
 /// and chevron are placed with. (The overflow panel's own cells keep the monitor's scale: see `source_rect`.)
 fn glass_and_unit(cx: &App) -> Option<(Rect, f32)> {
-    Some((host::current_glass_rect_on(host::MonId::HOME, Kind::Right, cx)?, host::side_unit_on(host::MonId::HOME, cx)?))
+    let mut glass = host::current_glass_rect_on(host::MonId::HOME, Kind::Right, cx)?;
+    let unit = host::side_unit_on(host::MonId::HOME, cx)?;
+    if host::split_mode(cx) {
+        let left_px = (host::split_top_left_width(host::MonId::HOME, cx) * unit).round() as i32;
+        glass.left = (glass.left + left_px).min(glass.right);
+    }
+    Some((glass, unit))
 }
 
 /// What the strip shows now, for the right island's empty-glass test (`empty.rs`): `None` without a strip.

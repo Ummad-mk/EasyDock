@@ -1037,36 +1037,24 @@ impl Render for RightIsland {
             let dark = pal.mix < 0.5;
             let rim = if dark { gpui_kit::rgba(0xFFFFFF38) } else { gpui_kit::rgba(0x00000022) };
             let fg = pal.text().hsla();
-            let dot_color: Hsla = if badge.is_some_and(|n| n > 0) {
-                gpui_kit::rgb(super::host::env_on(mon, cx).accent).into()
-            } else {
-                pal.text_secondary().hsla()
-            };
+            let unread = badge.filter(|&n| n > 0);
+            let accent: Hsla = gpui_kit::rgb(super::host::env_on(mon, cx).accent).into();
             return super::host::island_box(pal, fallback, k)
                 .id("top-pill-idle")
                 .size_full()
                 .rounded_full()
-                .border_1()
-                .border_color(rim)
+                .when(fallback, |d| d.border_1().border_color(rim))
                 .px(px(14.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .gap(px(8.0))
-                .on_hover(cx.listener(move |_, on: &bool, _, cx| {
-                    if *on {
-                        super::host::wake_top_pill(mon, cx);
-                    }
-                }))
                 .on_mouse_up(MouseButton::Right, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.right_click(ev.position, true, cx)))
                 .when(tp.show_clock_in_idle, |d| {
                     d.child(div().opacity(idle_alpha).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(self.lines.time.clone()))
                 })
-                .when(tp.show_notif_dot_in_idle, |d| {
-                    d.child(div().opacity(idle_alpha).w(px(7.0)).h(px(7.0)).rounded_full().bg(dot_color))
-                })
-                .when_some(badge.filter(|&n| n > 0 && tp.show_notif_dot_in_idle), |d, n| {
-                    d.child(div().opacity(idle_alpha).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(badge_text(n)))
+                .when(tp.show_notif_dot_in_idle && unread.is_some(), |d| {
+                    d.child(div().opacity(idle_alpha).w(px(7.0)).h(px(7.0)).rounded_full().bg(accent))
                 })
                 .into_any_element();
         }
@@ -1227,7 +1215,7 @@ impl Render for RightIsland {
                         .bg(pal.separator().hsla()),
                 )
         });
-        let pill_rim = top_pill.map(|_| if dark { gpui_kit::rgba(0xFFFFFF30) } else { gpui_kit::rgba(0x0000001C) });
+        let pill_rim = (top_pill.is_some() && fallback).then(|| if dark { gpui_kit::rgba(0xFFFFFF30) } else { gpui_kit::rgba(0x0000001C) });
         let row_opacity = top_pill.map_or(1.0, |(_, a)| ((a - 0.28) / 0.72).clamp(0.0, 1.0));
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
