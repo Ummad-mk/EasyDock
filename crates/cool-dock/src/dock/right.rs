@@ -559,8 +559,12 @@ impl RightIsland {
         use super::island_menu::Spot;
         let k = super::host::side_size_on(self.mon, cx);
         let [ml, mt, ..] = super::host::insets_on(self.mon, Kind::Right, cx).margins;
-        let point = ((f32::from(at.x) - ml) / k, (f32::from(at.y) - mt) / k);
+        let left_off = if super::host::split_mode(cx) { super::host::split_top_left_width(self.mon, cx) } else { 0.0 };
+        let point = ((f32::from(at.x) - ml) / k - left_off, (f32::from(at.y) - mt) / k);
         let point = if super::host::vertical(cx) { (point.1, point.0) } else { point };
+        if point.0 < 0.0 {
+            return Some(Spot::Glass);
+        }
         let (width, height) = (self.wanted_width(cx), super::host::side_height_on(self.mon, cx));
         let controls = self.controls(cx);
         if super::empty::side_is_empty(width, height, &controls, point) {
@@ -1030,22 +1034,17 @@ impl Render for RightIsland {
         {
             let tp = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_top_pill).unwrap_or_default();
             let dark = pal.mix < 0.5;
-            let surface = if dark { gpui_kit::rgba(0x16181EDD) } else { gpui_kit::rgba(0xF5F7FBE8) };
-            let rim = if dark { gpui_kit::rgba(0xFFFFFF45) } else { gpui_kit::rgba(0x00000028) };
-            let fg = if dark { gpui_kit::rgba(0xFFFFFFFF) } else { gpui_kit::rgba(0x14161BFF) };
-            let dot_color = if badge.is_some_and(|n| n > 0) {
-                gpui_kit::rgb(super::host::env_on(mon, cx).accent)
-            } else if dark {
-                gpui_kit::rgba(0xFFFFFF80)
+            let rim = if dark { gpui_kit::rgba(0xFFFFFF38) } else { gpui_kit::rgba(0x00000022) };
+            let fg = pal.text().hsla();
+            let dot_color: Hsla = if badge.is_some_and(|n| n > 0) {
+                gpui_kit::rgb(super::host::env_on(mon, cx).accent).into()
             } else {
-                gpui_kit::rgba(0x00000055)
+                pal.text_secondary().hsla()
             };
-            let _ = fallback;
-            return div()
+            return super::host::island_box(pal, fallback, k)
                 .id("top-pill-idle")
                 .size_full()
                 .rounded_full()
-                .bg(surface)
                 .border_1()
                 .border_color(rim)
                 .px(px(14.0))
@@ -1053,14 +1052,14 @@ impl Render for RightIsland {
                 .items_center()
                 .justify_center()
                 .gap(px(8.0))
-                .text_color(fg)
                 .on_hover(cx.listener(move |_, on: &bool, _, cx| {
                     if *on {
                         super::host::wake_top_pill(mon, cx);
                     }
                 }))
+                .on_mouse_up(MouseButton::Right, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.right_click(ev.position, true, cx)))
                 .when(tp.show_clock_in_idle, |d| {
-                    d.child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(self.lines.time.clone()))
+                    d.child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(self.lines.time.clone()))
                 })
                 .when(tp.show_notif_dot_in_idle, |d| {
                     d.child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot_color))
@@ -1227,19 +1226,13 @@ impl Render for RightIsland {
                         .bg(pal.separator().hsla()),
                 )
         });
-        let pill_surface = top_pill.map(|_| {
-            if dark {
-                (gpui_kit::rgba(0x16181EDD), gpui_kit::rgba(0xFFFFFF42))
-            } else {
-                (gpui_kit::rgba(0xF5F7FBE8), gpui_kit::rgba(0x00000024))
-            }
-        });
+        let pill_rim = top_pill.map(|_| if dark { gpui_kit::rgba(0xFFFFFF30) } else { gpui_kit::rgba(0x0000001C) });
         let row_opacity = top_pill.map_or(1.0, |(_, a)| ((a - 0.35) / 0.65).clamp(0.0, 1.0));
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
-        super::host::island_box(pal, fallback && pill_surface.is_none(), k)
-            .when_some(pill_surface, |d, (bg, rim)| d.bg(bg).border_1().border_color(rim))
+        super::host::island_box(pal, fallback, k)
+            .when_some(pill_rim, |d, rim| d.rounded(px(rf_win::dock::layout::radius() * k)).border_1().border_color(rim))
             .children(snow)
             // a right click: the island's menu for what is under the pointer (`island_menu`; Shift+Right-click always opens the full
             // glass menu; the controls are told from the glass by their boxes, `empty.rs::right_controls`, which mirror the row below

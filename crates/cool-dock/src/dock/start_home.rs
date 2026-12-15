@@ -506,11 +506,12 @@ impl StartView {
     /// the island's glass has grown into the panel the panel has no bottom row of its own: the island's row is the glass's, and the same
     /// three stand in a header at the top of the panel, `start_row.rs`.)
     pub(super) fn render_footer(&mut self, pal: Palette, theme: ThemePalette, cx: &mut Context<Self>) -> impl IntoElement {
-        let (settings_focus, power_focus) = (self.settings_focus.clone(), self.power_focus.clone());
+        let (easydock_focus, settings_focus, power_focus) = (self.easydock_settings_focus.clone(), self.settings_focus.clone(), self.power_focus.clone());
         let power_on = self.power != PowerMenu::Closed;
+        let dock_settings = self.row_button("start-easydock-settings", L::SlidersHorizontal, false, &easydock_focus, t!("Dock ayarları"), 36.0, 18.0, 8.0, pal, theme).on_click(cx.listener(|this, _, _, cx| this.open_easydock_settings(cx)));
         let gear = self.row_button("start-settings", L::Settings, false, &settings_focus, t!("Ayarlar"), 36.0, 18.0, 8.0, pal, theme).on_click(cx.listener(|this, _, _, cx| this.open_settings(cx)));
         let power = self.row_button("start-power", L::Power, power_on, &power_focus, t!("Güç"), 36.0, 18.0, 8.0, pal, theme).on_click(cx.listener(|this, _, _, cx| this.toggle_power(cx)));
-        h_flex().h(px(BOTTOM_H)).flex_shrink_0().px(px(PAD)).gap_2().items_center().child(self.account(AVATAR, 14.0, 12.0, pal)).child(gear).child(power)
+        h_flex().h(px(BOTTOM_H)).flex_shrink_0().px(px(PAD)).gap_2().items_center().child(self.account(AVATAR, 14.0, 12.0, pal)).child(dock_settings).child(gear).child(power)
     }
 }
 

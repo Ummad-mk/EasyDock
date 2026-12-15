@@ -225,6 +225,7 @@ pub struct StartView {
     _grace: Option<Task<()>>,
     /// Keyboard stops (Tab goes field, "Tümü" or "Geri", the gear, power).
     page_focus: FocusHandle,
+    easydock_settings_focus: FocusHandle,
     settings_focus: FocusHandle,
     power_focus: FocusHandle,
 
@@ -455,6 +456,7 @@ impl StartView {
             confirm_yes: false,
             _grace: None,
             page_focus: cx.focus_handle(),
+            easydock_settings_focus: cx.focus_handle(),
             settings_focus: cx.focus_handle(),
             power_focus: cx.focus_handle(),
             generation: 0,
@@ -1033,7 +1035,7 @@ impl StartView {
             }
             Act::OwnSettings => {
                 Self::let_it_come_forward();
-                super::actions::run_rustyfiles(super::actions::settings_args());
+                super::actions::open_dock_settings_app(cx);
                 self.finish(cx);
             }
             Act::Files => {

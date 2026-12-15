@@ -1393,10 +1393,8 @@ impl Render for MiddleIsland {
             let parts = hit::parts(glass_px, r * env.scale, &[], (pw * env.scale).round() as i32, (ph * env.scale).round() as i32);
             host::set_middle_frame(mon, &self.glass, glass_px, parts, cx);
             let dark = pal.mix < 0.5;
-            let fill_bg = if dark { gpui_kit::rgba(0x181B22D4) } else { gpui_kit::rgba(0xF5F7FBE0) };
-            let rim = if dark { gpui_kit::rgba(0xFFFFFF4D) } else { gpui_kit::rgba(0x00000038) };
+            let rim = if dark { gpui_kit::rgba(0xFFFFFF42) } else { gpui_kit::rgba(0x0000002C) };
             let grip = if dark { gpui_kit::rgba(0xFFFFFFB8) } else { gpui_kit::rgba(0x18181BA8) };
-            let _ = fallback;
             return div()
                 .id("edge-handle-root")
                 .size_full()
@@ -1404,6 +1402,21 @@ impl Render for MiddleIsland {
                 .on_hover(cx.listener(move |_, on: &bool, _, cx| {
                     if *on {
                         host::wake_edge_panel(mon, cx);
+                    }
+                }))
+                .on_mouse_up(MouseButton::Right, cx.listener(move |me, _, _, cx| {
+                    if let Some((cx_px, _)) = rf_win::dock::panel::cursor() {
+                        let req = super::island_menu::MenuRequest {
+                            kind: Kind::Middle,
+                            spot: super::island_menu::Spot::Glass,
+                            mon: me.mon,
+                            offered: Vec::new(),
+                            tray: false,
+                            anchor_x: cx_px as f32,
+                            glass: me.glass.clone(),
+                            ime: None,
+                        };
+                        super::island_menu::open(req, cx);
                     }
                 }))
                 .child(
@@ -1414,7 +1427,7 @@ impl Render for MiddleIsland {
                         .w(px(gw))
                         .h(px(gh))
                         .rounded(px(r))
-                        .bg(fill_bg)
+                        .when(fallback, |d| d.bg(pal.fallback_fill().hsla()))
                         .border_1()
                         .border_color(rim)
                         .flex()
