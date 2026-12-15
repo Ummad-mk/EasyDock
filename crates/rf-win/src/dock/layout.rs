@@ -446,21 +446,40 @@ pub fn top_pill_placement(glass: Rect, monitor: Rect, scale: f32, shadow: bool) 
     Placement { window: inflate_within(glass, edge, edge, edge, edge, monitor), glass }
 }
 
-/// Pure geometry for the single unified Top-Center Pill smoothly interpolating (`t` in `0.0..=1.0`, cubic-out)
+/// Pure geometry for the single unified Top-Center Pill smoothly interpolating (`t` in `0.0..=1.0`, caller-eased)
 /// from the compact idle pill (`idle_w x idle_h`) to the expanded Dynamic-Island bar (`expanded_w x expanded_h`).
 pub fn top_pill_unified_rect(monitor: Rect, idle_w: f32, idle_h: f32, expanded_w: f32, expanded_h: f32, t: f32, scale: f32) -> Rect {
     let t = t.clamp(0.0, 1.0);
-    let eased = 1.0 - (1.0 - t).powi(3);
     let max_w = (monitor.width() - 2 * px(MARGIN_SIDE, scale)).max(1);
     let iw = px(idle_w.clamp(60.0, 420.0), scale).min(max_w);
     let ih = px(idle_h.clamp(22.0, 64.0), scale).min(monitor.height().max(1));
     let ew = px(expanded_w.max(idle_w), scale).min(max_w);
     let eh = px(expanded_h.max(idle_h), scale).min(monitor.height().max(1));
-    let w = (iw as f32 + (ew - iw) as f32 * eased).round() as i32;
-    let h = (ih as f32 + (eh - ih) as f32 * eased).round() as i32;
+    let w = (iw as f32 + (ew - iw) as f32 * t).round() as i32;
+    let h = (ih as f32 + (eh - ih) as f32 * t).round() as i32;
     let top = monitor.top + px(MARGIN_TOP, scale);
     let left = monitor.left + (monitor.width() - w.max(1)) / 2;
     Rect::from_xywh(left, top, w.max(1), h.max(1))
+}
+
+/// Smoothly interpolates the Apps Edge Panel rectangle (`t` in `0.0..=1.0`) from its collapsed Edge Handle to its full panel bounds.
+#[allow(clippy::too_many_arguments)]
+pub fn edge_panel_anim_rect(
+    monitor: Rect,
+    side_left: bool,
+    panel_length: f32,
+    handle_w: f32,
+    handle_h: f32,
+    offset_y_pct: f32,
+    t: f32,
+    unit: f32,
+    scale: f32,
+) -> Rect {
+    let t = t.clamp(0.0, 1.0);
+    let h_rect = edge_handle_rect(monitor, side_left, handle_w, handle_h, offset_y_pct, scale);
+    let p_rect = edge_panel_rect(monitor, side_left, panel_length, offset_y_pct, unit);
+    let lerp_i = |a: i32, b: i32| (a as f32 + (b - a) as f32 * t).round() as i32;
+    Rect::new(lerp_i(h_rect.left, p_rect.left), lerp_i(h_rect.top, p_rect.top), lerp_i(h_rect.right, p_rect.right), lerp_i(h_rect.bottom, p_rect.bottom))
 }
 
 #[cfg(test)]
@@ -862,6 +881,11 @@ mod tests {
             assert_eq!(u1.width(), px(620.0, scale));
             assert_eq!(u1.height(), px(SIDE_HEIGHT, scale));
             assert!(((u1.left + u1.right) / 2 - 960).abs() <= 1);
+
+            let e0 = edge_panel_anim_rect(mon, true, 420.0, 8.0, 160.0, 50.0, 0.0, scale, scale);
+            assert_eq!(e0, lh);
+            let e1 = edge_panel_anim_rect(mon, true, 420.0, 8.0, 160.0, 50.0, 1.0, scale, scale);
+            assert_eq!(e1, lp);
         }
     }
 }

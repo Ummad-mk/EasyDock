@@ -1032,6 +1032,7 @@ impl Render for RightIsland {
         if let Some((_, anim)) = top_pill
             && anim < 0.35
         {
+            let idle_alpha = ((0.35 - anim) / 0.35).clamp(0.0, 1.0);
             let tp = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_top_pill).unwrap_or_default();
             let dark = pal.mix < 0.5;
             let rim = if dark { gpui_kit::rgba(0xFFFFFF38) } else { gpui_kit::rgba(0x00000022) };
@@ -1059,13 +1060,13 @@ impl Render for RightIsland {
                 }))
                 .on_mouse_up(MouseButton::Right, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.right_click(ev.position, true, cx)))
                 .when(tp.show_clock_in_idle, |d| {
-                    d.child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(self.lines.time.clone()))
+                    d.child(div().opacity(idle_alpha).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(self.lines.time.clone()))
                 })
                 .when(tp.show_notif_dot_in_idle, |d| {
-                    d.child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot_color))
+                    d.child(div().opacity(idle_alpha).w(px(7.0)).h(px(7.0)).rounded_full().bg(dot_color))
                 })
                 .when_some(badge.filter(|&n| n > 0 && tp.show_notif_dot_in_idle), |d, n| {
-                    d.child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(badge_text(n)))
+                    d.child(div().opacity(idle_alpha).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(badge_text(n)))
                 })
                 .into_any_element();
         }
@@ -1209,7 +1210,7 @@ impl Render for RightIsland {
                         }
                     })
             });
-            let content_alpha = ((anim - 0.35) / 0.65).clamp(0.0, 1.0);
+            let content_alpha = ((anim - 0.28) / 0.72).clamp(0.0, 1.0);
             h_flex()
                 .items_center()
                 .opacity(content_alpha)
@@ -1227,7 +1228,7 @@ impl Render for RightIsland {
                 )
         });
         let pill_rim = top_pill.map(|_| if dark { gpui_kit::rgba(0xFFFFFF30) } else { gpui_kit::rgba(0x0000001C) });
-        let row_opacity = top_pill.map_or(1.0, |(_, a)| ((a - 0.35) / 0.65).clamp(0.0, 1.0));
+        let row_opacity = top_pill.map_or(1.0, |(_, a)| ((a - 0.28) / 0.72).clamp(0.0, 1.0));
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));

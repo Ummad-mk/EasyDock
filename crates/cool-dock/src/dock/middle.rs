@@ -1610,6 +1610,18 @@ impl Render for MiddleIsland {
             glass_px[3] / env.scale
         };
         let physical_glass = mirror_left(physical(glass_px));
+        let edge_anim = host::edge_panel_anim(mon, cx);
+        let (physical_glass, content_opacity) = match edge_anim {
+            Some(ea) if ea < 1.0 => {
+                let s_t = ea.clamp(0.05, 1.0);
+                let gw = physical_glass[2] * s_t;
+                let gh = (physical_glass[3] * (0.35 + 0.65 * s_t)).min(physical_glass[3]);
+                let gx = if left_edge { physical_glass[0] } else { physical_glass[0] + physical_glass[2] - gw };
+                let gy = physical_glass[1] + (physical_glass[3] - gh) * 0.5;
+                ([gx, gy, gw, gh], ((ea - 0.18) / 0.82).clamp(0.0, 1.0))
+            }
+            _ => (physical_glass, 1.0),
+        };
         // the New Year's snow on the glass as it is drawn in this frame (seasonal.rs); none while the merged bar has taken the glass
         let snow = (crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(mon, cx))
             .then(|| crate::seasonal::snow_cap(Some(physical_glass.map(|v| v / env.scale)), rf_win::dock::layout::px(radius(), scale) as f32 / env.scale, pal.mix < 0.5));
@@ -1884,6 +1896,7 @@ impl Render for MiddleIsland {
                     }))
                     .children(cells),
             )
+            .opacity(content_opacity)
             .into_any_element()
     }
 }

@@ -353,6 +353,9 @@ struct Dock {
     edge_open: bool,
     edge_hover_since: Option<Instant>,
     edge_leave_since: Option<Instant>,
+    /// Smooth 0.0 (collapsed handle) -> 1.0 (expanded Edge Panel) animation progress.
+    edge_anim: f32,
+    edge_anim_gen: u32,
     /// Split mode (`EdgeAndTopPill`): whether the Top-Center Pill is expanded to show Search + Tools (true) or idle (false).
     top_pill_open: bool,
     top_hover_since: Option<Instant>,
@@ -447,7 +450,7 @@ impl Host {
         let size = fitted_factor(self.prefs.size, &mon, self.prefs.position);
         let side_size = fitted_side_factor(&self.prefs, &mon);
         if self.prefs.split_mode() {
-            Some(geo_for_split(&mon, dock.widths, size, side_size, &self.prefs, dock.edge_open, dock.top_anim))
+            Some(geo_for_split(&mon, dock.widths, size, side_size, &self.prefs, dock.edge_anim, dock.top_anim))
         } else {
             Some(geo_for(&mon, area, dock.widths, size, side_size, self.prefs.side_tall, self.prefs.apps_left, self.prefs.position))
         }
@@ -536,7 +539,7 @@ fn split_left_section_width(search: crate::settings::DockSearch) -> f32 {
     super::plan::SIDE_PAD + super::plan::LOGO + search_part + super::plan::SIDE_PAD
 }
 
-fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, prefs: &Prefs, edge_open: bool, top_anim: f32) -> Geo {
+fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, prefs: &Prefs, edge_anim: f32, top_anim: f32) -> Geo {
     let scale = mon.scale();
     let unit = rf_win::dock::size::unit(scale, size);
     let side_unit = rf_win::dock::size::unit(scale, side_size);
@@ -545,10 +548,12 @@ fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, p
     let tp = prefs.top_pill;
     let side_left = ep.side == crate::settings::EdgePanelSide::Left;
 
-    let (middle_glass, middle_pl) = if edge_open {
-        let g = layout::edge_panel_rect(mon.rect, side_left, widths.middle, ep.handle_offset_y, unit);
-        let pl = layout::edge_panel_placement(g, mon.rect, side_left, unit, shadow);
-        (g, pl)
+    let edge_anim = edge_anim.clamp(0.0, 1.0);
+    let (middle_glass, middle_pl) = if edge_anim > 0.0 {
+        let full_g = layout::edge_panel_rect(mon.rect, side_left, widths.middle, ep.handle_offset_y, unit);
+        let full_pl = layout::edge_panel_placement(full_g, mon.rect, side_left, unit, shadow);
+        let cur_g = layout::edge_panel_anim_rect(mon.rect, side_left, widths.middle, ep.handle_width, ep.handle_height, ep.handle_offset_y, edge_anim, unit, scale);
+        (cur_g, layout::Placement { window: full_pl.window, glass: cur_g })
     } else {
         let g = layout::edge_handle_rect(mon.rect, side_left, ep.handle_width, ep.handle_height, ep.handle_offset_y, scale);
         let pl = layout::top_pill_placement(g, mon.rect, scale, false);
@@ -557,12 +562,20 @@ fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, p
 
     let left_w = split_left_section_width(prefs.search);
     let expanded_w = left_w + layout::TOP_PILL_DIVIDER + widths.right.max(120.0);
+    let top_anim = top_anim.clamp(0.0, 1.0);
     let top_rect = layout::top_pill_unified_rect(mon.rect, tp.idle_width, tp.idle_height, expanded_w, layout::SIDE_HEIGHT, top_anim, side_unit);
-    let top_pl = layout::top_pill_placement(top_rect, mon.rect, side_unit, shadow);
+    let top_pl = if top_anim > 0.0 {
+        // Keep a stable expanded swapchain window during the glide so only glass shape and hit region move at 120fps.
+        let full_rect = layout::top_pill_unified_rect(mon.rect, tp.idle_width, tp.idle_height, expanded_w, layout::SIDE_HEIGHT, 1.0, side_unit);
+        let full_pl = layout::top_pill_placement(full_rect, mon.rect, side_unit, shadow);
+        layout::Placement { window: full_pl.window, glass: top_rect }
+    } else {
+        layout::top_pill_placement(top_rect, mon.rect, side_unit, shadow)
+    };
 
     let islands = Islands { left: top_rect, middle: middle_glass, right: top_rect };
     let placements = Placements { left: top_pl, middle: middle_pl, right: top_pl };
-    let growth_px = if edge_open { layout::px(layout::MIDDLE_RESERVE, unit) } else { 0 };
+    let growth_px = if edge_anim > 0.02 { layout::px(layout::MIDDLE_RESERVE, unit) } else { 0 };
     Geo { scale, unit, side_unit, islands, placements, growth_px, area_width: mon.rect.width() }
 }
 
@@ -610,27 +623,125 @@ pub fn middle_vertical(cx: &App) -> bool {
 }
 
 pub fn edge_panel_collapsed(mon: MonId, cx: &App) -> bool {
-    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.edge_open))
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.edge_anim <= 0.02))
+}
+
+pub fn edge_panel_anim(mon: MonId, cx: &App) -> Option<f32> {
+    let h = cx.try_global::<Host>()?;
+    if !h.prefs.split_mode() {
+        return None;
+    }
+    h.dock(mon).map(|d| d.edge_anim)
 }
 
 pub fn wake_edge_panel(mon: MonId, cx: &mut App) {
+    set_edge_panel_open(mon, true, cx);
+}
+
+fn set_edge_panel_open(mon: MonId, open: bool, cx: &mut App) {
     let changed = host_mut(cx).and_then(|h| {
         if !h.prefs.split_mode() {
             return None;
         }
         let d = h.dock_mut(mon)?;
-        if d.edge_open {
+        if d.edge_open == open {
             d.edge_leave_since = None;
             return Some(false);
         }
-        d.edge_open = true;
+        d.edge_open = open;
         d.edge_hover_since = None;
         d.edge_leave_since = None;
         Some(true)
     });
     if changed == Some(true) {
+        animate_edge_panel(mon, open, cx);
+    }
+}
+
+/// Fast per-frame update for the split-mode Edge Panel or Top Pill inside its stable expanded swapchain window.
+fn apply_split_frame(mon: MonId, target_kind: Kind, cx: &mut App) {
+    let Some(host) = host_mut(cx) else { return };
+    let edge = host.prefs.position;
+    let Some(dock) = host.dock(mon) else { return };
+    let Some(geo) = host.compute_geo(dock) else { return };
+    let pl = geo.placement(target_kind);
+    let mut job: Option<(isize, Rc<RefCell<IslandGlass>>, [f32; 4], Vec<hit::Part>)> = None;
+    let mut notify_entity_middle = None;
+    let mut notify_entity_right = None;
+    if let Some(dock) = host.dock_mut(mon) {
+        dock.geo = Some(geo);
+        if target_kind == Kind::Middle {
+            dock.region = None;
+            notify_entity_middle = dock.middle.clone();
+        } else {
+            notify_entity_right = dock.right.clone();
+        }
+        if let Some(p) = dock.placed_of(target_kind) {
+            let parts = side_parts(&pl, geo.side_unit, 0, edge);
+            job = Some((p.hwnd, p.glass.clone(), pl.glass_in_window(), parts));
+        }
+    }
+    if target_kind == Kind::Right
+        && let Some((hwnd, glass, shape, parts)) = job
+    {
+        hit::set_region(hwnd, &parts);
+        glass.borrow_mut().set_shape(shape);
+    }
+    if let Some(e) = notify_entity_middle {
+        e.update(cx, |_, cx| cx.notify());
+    }
+    if let Some(e) = notify_entity_right {
+        e.update(cx, |_, cx| cx.notify());
+    }
+}
+
+fn animate_edge_panel(mon: MonId, open: bool, cx: &mut App) {
+    let animations_on = crate::settings::animations();
+    let Some(host) = host_mut(cx) else { return };
+    let Some(dock) = host.dock_mut(mon) else { return };
+    dock.edge_anim_gen = dock.edge_anim_gen.wrapping_add(1);
+    let anim_gen = dock.edge_anim_gen;
+    let from = dock.edge_anim;
+    let to = if open { 1.0 } else { 0.0 };
+    if !animations_on || (from - to).abs() < 0.01 {
+        dock.edge_anim = to;
+        request_layout(cx);
+        return;
+    }
+    // Grow window once before gliding inward so swapchain size stays constant during the animation.
+    if open && from <= 0.0 {
+        dock.edge_anim = 0.03;
         request_layout(cx);
     }
+    let dur = Duration::from_millis(210);
+    let started = Instant::now();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_millis(8)).await;
+            let keep_going = cx.update(|cx| {
+                let Some(host) = host_mut(cx) else { return false };
+                let Some(d) = host.dock_mut(mon) else { return false };
+                if d.edge_anim_gen != anim_gen {
+                    return false;
+                }
+                let raw = (started.elapsed().as_secs_f32() / dur.as_secs_f32()).clamp(0.0, 1.0);
+                let eased = 1.0 - (1.0 - raw).powi(3);
+                d.edge_anim = from + (to - from) * eased;
+                let done = raw >= 1.0;
+                if done {
+                    d.edge_anim = to;
+                    request_layout(cx);
+                } else {
+                    apply_split_frame(mon, Kind::Middle, cx);
+                }
+                !done
+            });
+            if !keep_going {
+                break;
+            }
+        }
+    })
+    .detach();
 }
 
 pub fn top_pill_collapsed(mon: MonId, cx: &App) -> bool {
@@ -687,11 +798,15 @@ fn animate_top_pill(mon: MonId, open: bool, cx: &mut App) {
         request_layout(cx);
         return;
     }
-    let dur = Duration::from_millis(180);
+    if open && from <= 0.0 {
+        dock.top_anim = 0.03;
+        request_layout(cx);
+    }
+    let dur = Duration::from_millis(220);
     let started = Instant::now();
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(Duration::from_millis(16)).await;
+            cx.background_executor().timer(Duration::from_millis(8)).await;
             let keep_going = cx.update(|cx| {
                 let Some(host) = host_mut(cx) else { return false };
                 let Some(d) = host.dock_mut(mon) else { return false };
@@ -699,9 +814,15 @@ fn animate_top_pill(mon: MonId, open: bool, cx: &mut App) {
                     return false;
                 }
                 let raw = (started.elapsed().as_secs_f32() / dur.as_secs_f32()).clamp(0.0, 1.0);
-                d.top_anim = from + (to - from) * raw;
+                let eased = 1.0 - (1.0 - raw).powi(3);
+                d.top_anim = from + (to - from) * eased;
                 let done = raw >= 1.0;
-                request_layout(cx);
+                if done {
+                    d.top_anim = to;
+                    request_layout(cx);
+                } else {
+                    apply_split_frame(mon, Kind::Right, cx);
+                }
                 !done
             });
             if !keep_going {
@@ -1822,6 +1943,8 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         edge_open: false,
         edge_hover_since: None,
         edge_leave_since: None,
+        edge_anim: 0.0,
+        edge_anim_gen: 0,
         top_pill_open: false,
         top_hover_since: None,
         top_leave_since: None,
@@ -2016,7 +2139,7 @@ const PEEK_FOR: Duration = Duration::from_millis(1500);
 const AUTOHIDE_AFTER: Duration = Duration::from_millis(900);
 /// Auto-hide / split-mode hover polling cadence: 20ms in split mode for responsive Edge Panel & Top Pill hover.
 const AUTOHIDE_EVERY: Duration = Duration::from_millis(80);
-const SPLIT_HOVER_EVERY: Duration = Duration::from_millis(20);
+const SPLIT_HOVER_EVERY: Duration = Duration::from_millis(12);
 
 /// Auto-hide (Settings > Dock, issue 112): the watch runs only while the setting is on. Turned on, the docks stay up until the pointer
 /// has been away from them for [`AUTOHIDE_AFTER`]; turned off, every dock comes back up.
@@ -2272,14 +2395,14 @@ fn split_hover_step(cx: &mut App) -> bool {
     let ep = host.prefs.edge_panel;
     let open_delay = Duration::from_millis(u64::from(ep.hover_open_ms));
     let close_delay = Duration::from_millis(u64::from(ep.hover_close_ms));
-    let top_open_delay = Duration::from_millis(60);
-    let top_close_delay = Duration::from_millis(280);
+    let top_open_delay = Duration::from_millis(45);
+    let top_close_delay = Duration::from_millis(340);
     let side_left = ep.side == crate::settings::EdgePanelSide::Left;
 
     let snapshots: Vec<(MonId, Rect, Option<Geo>)> = host.docks.iter().map(|d| (d.id, d.monitor.rect, d.geo)).collect();
     let now = Instant::now();
-    let mut layout_dirty = false;
-    let mut vis_dirty: Vec<MonId> = Vec::new();
+    let mut edge_vis: Vec<(MonId, bool)> = Vec::new();
+    let mut top_vis: Vec<(MonId, bool)> = Vec::new();
 
     let Some(h) = host_mut(cx) else { return false };
     for (id, mon_rect, geo) in snapshots {
@@ -2289,7 +2412,7 @@ fn split_hover_step(cx: &mut App) -> bool {
 
         // 1. Edge Panel (Kind::Middle)
         let mg = geo.glass(Kind::Middle);
-        let pad = if d.edge_open { 14 } else { 6 };
+        let pad = if d.edge_open { 16 } else { 6 };
         let edge_hot = if d.edge_open {
             cx_px >= mg.left - pad && cx_px < mg.right + pad && cy_px >= mg.top - pad && cy_px < mg.bottom + pad
         } else {
@@ -2304,7 +2427,7 @@ fn split_hover_step(cx: &mut App) -> bool {
                     d.edge_open = true;
                     d.edge_hover_since = None;
                     d.edge_leave_since = None;
-                    layout_dirty = true;
+                    edge_vis.push((id, true));
                 }
             } else {
                 d.edge_hover_since = None;
@@ -2316,16 +2439,16 @@ fn split_hover_step(cx: &mut App) -> bool {
             if now.duration_since(since) >= close_delay {
                 d.edge_open = false;
                 d.edge_leave_since = None;
-                layout_dirty = true;
+                edge_vis.push((id, false));
             }
         }
 
         // 2. Unified Top-Center Pill (Kind::Right)
         let rg = geo.glass(Kind::Right);
-        let top_min_x = rg.left - 12;
-        let top_max_x = rg.right + 12;
+        let top_min_x = rg.left - 14;
+        let top_max_x = rg.right + 14;
         let top_min_y = mon_rect.top;
-        let top_max_y = rg.bottom + 14;
+        let top_max_y = rg.bottom + 16;
         let top_hot = cx_px >= top_min_x && cx_px <= top_max_x && cy_px >= top_min_y && cy_px <= top_max_y;
         let top_kept = top_busy && is_active;
         if !d.top_pill_open {
@@ -2335,7 +2458,7 @@ fn split_hover_step(cx: &mut App) -> bool {
                     d.top_pill_open = true;
                     d.top_hover_since = None;
                     d.top_leave_since = None;
-                    vis_dirty.push(id);
+                    top_vis.push((id, true));
                 }
             } else {
                 d.top_hover_since = None;
@@ -2347,16 +2470,15 @@ fn split_hover_step(cx: &mut App) -> bool {
             if now.duration_since(since) >= top_close_delay {
                 d.top_pill_open = false;
                 d.top_leave_since = None;
-                vis_dirty.push(id);
+                top_vis.push((id, false));
             }
         }
     }
 
-    if layout_dirty {
-        request_layout(cx);
+    for (id, open) in edge_vis {
+        animate_edge_panel(id, open, cx);
     }
-    for id in vis_dirty {
-        let open = cx.try_global::<Host>().and_then(|h| h.dock(id)).is_some_and(|d| d.top_pill_open);
+    for (id, open) in top_vis {
         animate_top_pill(id, open, cx);
     }
     true
@@ -2926,7 +3048,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let lines = rf_win::dock::clock::system_lines(super::right::clock_seconds_on(cx));
     let widths = Widths { left: plan::left_width(None), middle: plan::middle_width_at_rest(2, 0), right: plan::right_width(&lines) };
     let geo = if prefs.split_mode() {
-        geo_for_split(&monitor, widths, size, side_size, &prefs, false, 0.0)
+        geo_for_split(&monitor, widths, size, side_size, &prefs, 0.0, 0.0)
     } else {
         geo_for(&monitor, area, widths, size, side_size, prefs.side_tall, prefs.apps_left, prefs.position)
     };
@@ -2955,6 +3077,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         edge_open: false,
         edge_hover_since: None,
         edge_leave_since: None,
+        edge_anim: 0.0,
+        edge_anim_gen: 0,
         top_pill_open: false,
         top_hover_since: None,
         top_leave_since: None,
