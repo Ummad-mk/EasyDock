@@ -101,16 +101,21 @@ impl Machine {
 /// 45 % in the light one. While there is no glass (starting, failed) it is a plain panel, dark `0x1C1C1E` at 82 % and light
 /// `0xF5F5F7` at 86 %: a popup is never see-through with nothing behind it.
 pub fn panel_fill(dark: bool, fallback: bool) -> gpui_kit::Hsla {
-    let acrylic = crate::settings::theme_override() == crate::settings::ThemePref::Acrylic;
-    let (rgb, a) = match (dark, fallback, acrylic) {
-        (true, true, true) => (0x1C1F26, 0.80),
-        (false, true, true) => (0xF6F8FC, 0.85),
-        (true, false, true) => (0x14161C, 0.24),
-        (false, false, true) => (0xFFFFFF, 0.40),
-        (true, true, false) => (0x1C1C1E, 0.82),
-        (false, true, false) => (0xF5F5F7, 0.86),
-        (true, false, false) => (0x000000, 0.28),
-        (false, false, false) => (0xFFFFFF, 0.45),
+    let theme = crate::settings::theme_override();
+    let op = crate::settings::translucent_opacity();
+    let (rgb, a) = match (dark, fallback, theme) {
+        (true, true, crate::settings::ThemePref::Acrylic) => (0x1C1F26, (op + 0.38).clamp(0.55, 0.90)),
+        (false, true, crate::settings::ThemePref::Acrylic) => (0xF6F8FC, (op + 0.42).clamp(0.60, 0.92)),
+        (true, false, crate::settings::ThemePref::Acrylic) => (0x14161C, (op * 0.62).clamp(0.12, 0.50)),
+        (false, false, crate::settings::ThemePref::Acrylic) => (0xFFFFFF, (op * 0.85).clamp(0.20, 0.65)),
+        (true, true, crate::settings::ThemePref::Translucent) => (0x16181D, (op + 0.25).clamp(0.42, 0.85)),
+        (false, true, crate::settings::ThemePref::Translucent) => (0xF4F6FA, (op + 0.28).clamp(0.46, 0.88)),
+        (true, false, crate::settings::ThemePref::Translucent) => (0x121418, (op * 0.52).clamp(0.08, 0.42)),
+        (false, false, crate::settings::ThemePref::Translucent) => (0xFFFFFF, (op * 0.68).clamp(0.14, 0.55)),
+        (true, true, _) => (0x1C1C1E, 0.82),
+        (false, true, _) => (0xF5F5F7, 0.86),
+        (true, false, _) => (0x000000, 0.28),
+        (false, false, _) => (0xFFFFFF, 0.45),
     };
     let mut c: gpui_kit::Hsla = gpui_kit::rgb(rgb).into();
     // when glass is disabled via `RUSTYFILES_NO_BACKDROP` the plain panel is all there ever is: opaque, so that it reads
@@ -231,8 +236,9 @@ impl PopupGlass {
         };
         if attached {
             g.attached = true;
-            if crate::dock::look::acrylic() {
-                rf_win::glass::set_effects(hwnd, rf_win::glass::GlassEffects { acrylic: 1.0, ..Default::default() });
+            let fx = crate::dock::look::glass_effects_for_active();
+            if fx != rf_win::glass::GlassEffects::default() {
+                rf_win::glass::set_effects(hwnd, fx);
             }
         } else {
             let why = match rf_win::glass::state(hwnd) {

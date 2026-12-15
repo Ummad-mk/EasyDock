@@ -353,15 +353,25 @@ struct Dock {
     edge_open: bool,
     edge_hover_since: Option<Instant>,
     edge_leave_since: Option<Instant>,
-    /// Smooth 0.0 (collapsed handle) -> 1.0 (expanded Edge Panel) animation progress.
+    /// Smooth 0.0 (collapsed handle) -> 1.0 (expanded Edge Panel) spring state.
     edge_anim: f32,
+    edge_vel: f32,
+    edge_from: f32,
+    edge_to: f32,
+    edge_started_ms: u64,
+    edge_settle_ms: u32,
     edge_anim_gen: u32,
     /// Split mode (`EdgeAndTopPill`): whether the Top-Center Pill is expanded to show Search + Tools (true) or idle (false).
     top_pill_open: bool,
     top_hover_since: Option<Instant>,
     top_leave_since: Option<Instant>,
-    /// Smooth 0.0 (idle) -> 1.0 (expanded) animation progress for the unified Top-Center Pill.
+    /// Smooth 0.0 (idle) -> 1.0 (expanded) spring state for the unified Top-Center Pill.
     top_anim: f32,
+    top_vel: f32,
+    top_from: f32,
+    top_to: f32,
+    top_started_ms: u64,
+    top_settle_ms: u32,
     top_anim_gen: u32,
 }
 
@@ -671,44 +681,121 @@ fn apply_split_frame(mon: MonId, target_kind: Kind, cx: &mut App) {
     }
 }
 
-fn animate_edge_panel(mon: MonId, open: bool, cx: &mut App) {
+const SPLIT_SPRING_MS: f32 = 320.0;
+const SPLIT_SETTLE_EPS: f32 = 0.0008;
+
+fn split_spring_state(from: f32, to: f32, vel: f32, started_ms: u64, settle_ms: u32, now_ms: u64) -> (f32, f32, bool) {
+    let elapsed = now_ms.saturating_sub(started_ms);
+    if settle_ms == 0 || elapsed >= u64::from(settle_ms) {
+        return (to, 0.0, true);
+    }
+    let spring = rf_win::dock::spring::Spring::smooth(SPLIT_SPRING_MS);
+    let (err, v) = spring.at(from - to, vel, elapsed as f32);
+    ((to + err).clamp(0.0, 1.0), v, false)
+}
+
+pub fn edge_panel_moving(mon: MonId, cx: &App) -> bool {
+    let now = backdrop::now_ms();
+    cx.try_global::<Host>()
+        .filter(|h| h.prefs.split_mode())
+        .and_then(|h| h.dock(mon))
+        .is_some_and(|d| !split_spring_state(d.edge_from, d.edge_to, d.edge_vel, d.edge_started_ms, d.edge_settle_ms, now).2)
+}
+
+pub fn top_pill_moving(mon: MonId, cx: &App) -> bool {
+    let now = backdrop::now_ms();
+    cx.try_global::<Host>()
+        .filter(|h| h.prefs.split_mode())
+        .and_then(|h| h.dock(mon))
+        .is_some_and(|d| !split_spring_state(d.top_from, d.top_to, d.top_vel, d.top_started_ms, d.top_settle_ms, now).2)
+}
+
+fn animate_split_spring(mon: MonId, target_kind: Kind, open: bool, cx: &mut App) {
     let animations_on = crate::settings::animations();
+    let now = backdrop::now_ms();
     let Some(host) = host_mut(cx) else { return };
     let Some(dock) = host.dock_mut(mon) else { return };
-    dock.edge_anim_gen = dock.edge_anim_gen.wrapping_add(1);
-    let anim_gen = dock.edge_anim_gen;
-    let from = dock.edge_anim;
     let to = if open { 1.0 } else { 0.0 };
-    if !animations_on || (from - to).abs() < 0.01 {
-        dock.edge_anim = to;
+    let (anim_val, anim_gen, needs_swapchain_grow) = if target_kind == Kind::Middle {
+        dock.edge_anim_gen = dock.edge_anim_gen.wrapping_add(1);
+        let (cur_x, cur_v, _) = split_spring_state(dock.edge_from, dock.edge_to, dock.edge_vel, dock.edge_started_ms, dock.edge_settle_ms, now);
+        if !animations_on || (cur_x - to).abs() < 0.002 && cur_v.abs() < 0.0005 {
+            dock.edge_anim = to;
+            dock.edge_from = to;
+            dock.edge_to = to;
+            dock.edge_vel = 0.0;
+            dock.edge_settle_ms = 0;
+            dock.edge_started_ms = now;
+            request_layout(cx);
+            return;
+        }
+        let grow = open && cur_x <= 0.0;
+        let spring = rf_win::dock::spring::Spring::smooth(SPLIT_SPRING_MS);
+        dock.edge_from = cur_x;
+        dock.edge_to = to;
+        dock.edge_vel = cur_v;
+        dock.edge_started_ms = now;
+        dock.edge_settle_ms = spring.settle_ms(cur_x - to, cur_v, SPLIT_SETTLE_EPS).ceil().min(2000.0) as u32;
+        if grow {
+            dock.edge_anim = 0.001;
+        }
+        (dock.edge_anim, dock.edge_anim_gen, grow)
+    } else {
+        dock.top_anim_gen = dock.top_anim_gen.wrapping_add(1);
+        let (cur_x, cur_v, _) = split_spring_state(dock.top_from, dock.top_to, dock.top_vel, dock.top_started_ms, dock.top_settle_ms, now);
+        if !animations_on || (cur_x - to).abs() < 0.002 && cur_v.abs() < 0.0005 {
+            dock.top_anim = to;
+            dock.top_from = to;
+            dock.top_to = to;
+            dock.top_vel = 0.0;
+            dock.top_settle_ms = 0;
+            dock.top_started_ms = now;
+            request_layout(cx);
+            return;
+        }
+        let grow = open && cur_x <= 0.0;
+        let spring = rf_win::dock::spring::Spring::smooth(SPLIT_SPRING_MS);
+        dock.top_from = cur_x;
+        dock.top_to = to;
+        dock.top_vel = cur_v;
+        dock.top_started_ms = now;
+        dock.top_settle_ms = spring.settle_ms(cur_x - to, cur_v, SPLIT_SETTLE_EPS).ceil().min(2000.0) as u32;
+        if grow {
+            dock.top_anim = 0.001;
+        }
+        (dock.top_anim, dock.top_anim_gen, grow)
+    };
+    let _ = anim_val;
+    if needs_swapchain_grow {
         request_layout(cx);
-        return;
     }
-    // Grow window once before gliding inward so swapchain size stays constant during the animation.
-    if open && from <= 0.0 {
-        dock.edge_anim = 0.03;
-        request_layout(cx);
-    }
-    let dur = Duration::from_millis(210);
-    let started = Instant::now();
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(Duration::from_millis(8)).await;
+            cx.background_executor().timer(Duration::from_millis(6)).await;
             let keep_going = cx.update(|cx| {
+                let t = backdrop::now_ms();
                 let Some(host) = host_mut(cx) else { return false };
                 let Some(d) = host.dock_mut(mon) else { return false };
-                if d.edge_anim_gen != anim_gen {
-                    return false;
-                }
-                let raw = (started.elapsed().as_secs_f32() / dur.as_secs_f32()).clamp(0.0, 1.0);
-                let eased = 1.0 - (1.0 - raw).powi(3);
-                d.edge_anim = from + (to - from) * eased;
-                let done = raw >= 1.0;
+                let (next_val, done) = if target_kind == Kind::Middle {
+                    if d.edge_anim_gen != anim_gen {
+                        return false;
+                    }
+                    let (x, _, settled) = split_spring_state(d.edge_from, d.edge_to, d.edge_vel, d.edge_started_ms, d.edge_settle_ms, t);
+                    d.edge_anim = if settled { d.edge_to } else { x };
+                    (d.edge_anim, settled)
+                } else {
+                    if d.top_anim_gen != anim_gen {
+                        return false;
+                    }
+                    let (x, _, settled) = split_spring_state(d.top_from, d.top_to, d.top_vel, d.top_started_ms, d.top_settle_ms, t);
+                    d.top_anim = if settled { d.top_to } else { x };
+                    (d.top_anim, settled)
+                };
+                let _ = next_val;
                 if done {
-                    d.edge_anim = to;
                     request_layout(cx);
                 } else {
-                    apply_split_frame(mon, Kind::Middle, cx);
+                    apply_split_frame(mon, target_kind, cx);
                 }
                 !done
             });
@@ -718,6 +805,10 @@ fn animate_edge_panel(mon: MonId, open: bool, cx: &mut App) {
         }
     })
     .detach();
+}
+
+fn animate_edge_panel(mon: MonId, open: bool, cx: &mut App) {
+    animate_split_spring(mon, Kind::Middle, open, cx);
 }
 
 pub fn top_pill_collapsed(mon: MonId, cx: &App) -> bool {
@@ -739,6 +830,7 @@ pub fn split_top_left_width(_mon: MonId, cx: &App) -> f32 {
 }
 
 pub fn snap_top_pill_open(mon: MonId, cx: &mut App) {
+    let now = backdrop::now_ms();
     let changed = host_mut(cx).and_then(|h| {
         if !h.prefs.split_mode() {
             return None;
@@ -748,6 +840,11 @@ pub fn snap_top_pill_open(mon: MonId, cx: &mut App) {
         let was = d.top_pill_open && (d.top_anim - 1.0).abs() < 0.01;
         d.top_pill_open = true;
         d.top_anim = 1.0;
+        d.top_from = 1.0;
+        d.top_to = 1.0;
+        d.top_vel = 0.0;
+        d.top_started_ms = now;
+        d.top_settle_ms = 0;
         d.top_hover_since = None;
         d.top_leave_since = None;
         Some(!was)
@@ -758,51 +855,7 @@ pub fn snap_top_pill_open(mon: MonId, cx: &mut App) {
 }
 
 fn animate_top_pill(mon: MonId, open: bool, cx: &mut App) {
-    let animations_on = crate::settings::animations();
-    let Some(host) = host_mut(cx) else { return };
-    let Some(dock) = host.dock_mut(mon) else { return };
-    dock.top_anim_gen = dock.top_anim_gen.wrapping_add(1);
-    let anim_gen = dock.top_anim_gen;
-    let from = dock.top_anim;
-    let to = if open { 1.0 } else { 0.0 };
-    if !animations_on || (from - to).abs() < 0.01 {
-        dock.top_anim = to;
-        request_layout(cx);
-        return;
-    }
-    if open && from <= 0.0 {
-        dock.top_anim = 0.03;
-        request_layout(cx);
-    }
-    let dur = Duration::from_millis(220);
-    let started = Instant::now();
-    cx.spawn(async move |cx| {
-        loop {
-            cx.background_executor().timer(Duration::from_millis(8)).await;
-            let keep_going = cx.update(|cx| {
-                let Some(host) = host_mut(cx) else { return false };
-                let Some(d) = host.dock_mut(mon) else { return false };
-                if d.top_anim_gen != anim_gen {
-                    return false;
-                }
-                let raw = (started.elapsed().as_secs_f32() / dur.as_secs_f32()).clamp(0.0, 1.0);
-                let eased = 1.0 - (1.0 - raw).powi(3);
-                d.top_anim = from + (to - from) * eased;
-                let done = raw >= 1.0;
-                if done {
-                    d.top_anim = to;
-                    request_layout(cx);
-                } else {
-                    apply_split_frame(mon, Kind::Right, cx);
-                }
-                !done
-            });
-            if !keep_going {
-                break;
-            }
-        }
-    })
-    .detach();
+    animate_split_spring(mon, Kind::Right, open, cx);
 }
 
 pub fn size_drag_active(cx: &App) -> bool {
@@ -1069,11 +1122,13 @@ pub(super) fn force_active(mon: MonId, cx: &mut App) {
 /// rounded translucent fill, so the dock is never invisible. The colours are the island's palette at this moment (see `tone.rs`);
 /// `size` is the dock's size factor (the lengths here are dock units).
 pub fn island_box(pal: Palette, fallback: bool, size: f32) -> Div {
+    let wash = (!fallback).then(|| super::look::glass_wash(pal.mix < 0.5)).flatten();
     div()
         .size_full()
         .text_size(px(13. * size))
         .text_color(pal.text().hsla())
         .when(fallback, |d| d.bg(pal.fallback_fill().hsla()).rounded(px(radius() * size)))
+        .when_some(wash, |d, w| d.bg(w.hsla()).rounded(px(radius() * size)))
 }
 
 /// What a view needs of its island's glass for one frame: the palette now, and a request for another frame while the foreground is
@@ -1896,11 +1951,21 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         edge_hover_since: None,
         edge_leave_since: None,
         edge_anim: 0.0,
+        edge_vel: 0.0,
+        edge_from: 0.0,
+        edge_to: 0.0,
+        edge_started_ms: 0,
+        edge_settle_ms: 0,
         edge_anim_gen: 0,
         top_pill_open: false,
         top_hover_since: None,
         top_leave_since: None,
         top_anim: 0.0,
+        top_vel: 0.0,
+        top_from: 0.0,
+        top_to: 0.0,
+        top_started_ms: 0,
+        top_settle_ms: 0,
         top_anim_gen: 0,
     };
     dock.content = host.content_of(&dock);
@@ -2475,14 +2540,21 @@ fn wake_glass_poll(cx: &mut App) {
 /// engine and attaching it again restyle the window, and inside an update of the app GPUI could not take the messages that brings).
 fn apply_theme_effects(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
-    let on = host.prefs.theme == crate::settings::ThemePref::Acrylic;
-    super::look::set_acrylic(on);
+    let acrylic = host.prefs.theme == crate::settings::ThemePref::Acrylic;
+    let translucent = host.prefs.theme == crate::settings::ThemePref::Translucent;
+    let opacity = f32::from(host.prefs.opacity_pct.clamp(15, 85)) / 100.0;
+    super::look::set_acrylic(acrylic);
+    super::look::set_translucent(translucent);
+    super::look::set_translucent_opacity(opacity);
     let glasses: Vec<Rc<RefCell<IslandGlass>>> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| p.glass.clone())).collect();
     cx.spawn(async move |cx| {
         for g in glasses {
             g.borrow_mut().refresh_theme_effects();
         }
-        let _ = cx.update(crate::shell::cover::refresh_dock_windows);
+        let _ = cx.update(|cx| {
+            crate::shell::cover::refresh_dock_windows(cx);
+            cx.refresh_windows();
+        });
     })
     .detach();
 }
@@ -2973,6 +3045,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     // (before the islands are made: each glass takes the switch when it is made)
     super::look::set_plain(prefs.opaque);
     super::look::set_acrylic(prefs.theme == crate::settings::ThemePref::Acrylic);
+    super::look::set_translucent(prefs.theme == crate::settings::ThemePref::Translucent);
+    super::look::set_translucent_opacity(f32::from(prefs.opacity_pct.clamp(15, 85)) / 100.0);
     super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);
     // the published calendar's events (`cal_feed.rs`): the cached copy at once, the network in the background
     super::cal_feed::sync(&cx.global::<Settings>().dock_calendar_url);
@@ -3036,11 +3110,21 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         edge_hover_since: None,
         edge_leave_since: None,
         edge_anim: 0.0,
+        edge_vel: 0.0,
+        edge_from: 0.0,
+        edge_to: 0.0,
+        edge_started_ms: 0,
+        edge_settle_ms: 0,
         edge_anim_gen: 0,
         top_pill_open: false,
         top_hover_since: None,
         top_leave_since: None,
         top_anim: 0.0,
+        top_vel: 0.0,
+        top_from: 0.0,
+        top_to: 0.0,
+        top_started_ms: 0,
+        top_settle_ms: 0,
         top_anim_gen: 0,
     };
     let (city, locate) = (prefs.city.clone(), prefs.location);

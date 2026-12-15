@@ -1029,27 +1029,37 @@ impl Render for RightIsland {
 
         // Unified Dynamic-Island Top-Center Pill in EdgeAndTopPill mode.
         let top_pill = super::host::top_pill_anim(mon, cx);
+        if super::host::top_pill_moving(mon, cx) {
+            window.request_animation_frame();
+        }
         if let Some((_, anim)) = top_pill
             && anim < 0.35
         {
-            let idle_alpha = ((0.35 - anim) / 0.35).clamp(0.0, 1.0);
+            let t = ((0.35 - anim) / 0.35).clamp(0.0, 1.0);
+            let idle_alpha = t * t * (3.0 - 2.0 * t);
             let tp = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_top_pill).unwrap_or_default();
             let dark = pal.mix < 0.5;
-            let rim = if dark { gpui_kit::rgba(0xFFFFFF38) } else { gpui_kit::rgba(0x00000022) };
+            let mut outer_rim: Hsla = if dark { gpui_kit::rgba(0xFFFFFF42) } else { gpui_kit::rgba(0x00000026) }.into();
+            outer_rim.a *= idle_alpha;
+            let mut inner_rim: Hsla = if dark { gpui_kit::rgba(0xFFFFFF30) } else { gpui_kit::rgba(0x0000001A) }.into();
+            inner_rim.a *= idle_alpha;
             let fg = pal.text().hsla();
             let unread = badge.filter(|&n| n > 0);
             let accent: Hsla = gpui_kit::rgb(super::host::env_on(mon, cx).accent).into();
+            let inner_inset = (3.0 * k).max(2.5);
             return super::host::island_box(pal, fallback, k)
                 .id("top-pill-idle")
+                .relative()
                 .size_full()
                 .rounded_full()
-                .when(fallback, |d| d.border_1().border_color(rim))
                 .px(px(14.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .gap(px(8.0))
                 .on_mouse_up(MouseButton::Right, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.right_click(ev.position, true, cx)))
+                .child(div().absolute().inset_0().rounded_full().border_1().border_color(outer_rim))
+                .child(div().absolute().inset(px(inner_inset)).rounded_full().border_1().border_color(inner_rim))
                 .when(tp.show_clock_in_idle, |d| {
                     d.child(div().opacity(idle_alpha).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(self.lines.time.clone()))
                 })
@@ -1198,7 +1208,10 @@ impl Render for RightIsland {
                         }
                     })
             });
-            let content_alpha = ((anim - 0.28) / 0.72).clamp(0.0, 1.0);
+            let content_alpha = {
+                let u = ((anim - 0.24) / 0.68).clamp(0.0, 1.0);
+                u * u * (3.0 - 2.0 * u)
+            };
             h_flex()
                 .items_center()
                 .opacity(content_alpha)
@@ -1216,7 +1229,10 @@ impl Render for RightIsland {
                 )
         });
         let pill_rim = (top_pill.is_some() && fallback).then(|| if dark { gpui_kit::rgba(0xFFFFFF30) } else { gpui_kit::rgba(0x0000001C) });
-        let row_opacity = top_pill.map_or(1.0, |(_, a)| ((a - 0.28) / 0.72).clamp(0.0, 1.0));
+        let row_opacity = top_pill.map_or(1.0, |(_, a)| {
+            let u = ((a - 0.24) / 0.68).clamp(0.0, 1.0);
+            u * u * (3.0 - 2.0 * u)
+        });
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));

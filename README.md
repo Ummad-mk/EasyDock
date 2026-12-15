@@ -1,57 +1,151 @@
 <div align="center">
 
-<img src="assests/header.png" alt="EasyDock — Modern Dock for Windows built in Rust" width="100%" />
+<img src="assests/header.png" alt="EasyDock — Hardware-Accelerated Liquid Glass Dock & Dynamic Island for Windows" width="100%" />
 
 <br />
 
-<img src="assests/EasyDock.png" alt="EasyDock Logo" width="88" />
+<img src="assests/EasyDock.png" alt="EasyDock Logo" width="96" />
 
 # EasyDock
 
-**A hardware-accelerated, liquid-glass Windows dock, Edge Panel, and Dynamic-Island Top Pill built in Rust.**
+**Reclaim your Windows desktop. Replace the cluttered bottom taskbar with a liquid-glass Edge Panel, an Apple-smooth Dynamic-Island Top Pill, and the EasyDock Hub control center — built natively in Rust.**
 
+[![Latest Release](https://img.shields.io/github/v/release/Ummad-mk/cool-dock?style=for-the-badge&color=0078D4&label=Release)](https://github.com/Ummad-mk/cool-dock/releases/latest)
 [![Built with Rust](https://img.shields.io/badge/Built%20with-Rust-orange?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=for-the-badge&logo=windows)](https://github.com/Ummad-mk/cool-dock)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0078D4?style=for-the-badge&logo=windows)](https://github.com/Ummad-mk/cool-dock/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f?style=for-the-badge)](Cargo.toml)
+
+<p>
+  <a href="https://github.com/Ummad-mk/cool-dock/releases/latest"><strong>Download Latest Release (v2.1.0)</strong></a>
+  &nbsp;&bull;&nbsp;
+  <a href="#live-demos">Watch Live Demos</a>
+  &nbsp;&bull;&nbsp;
+  <a href="#visual-tour">Visual Tour</a>
+  &nbsp;&bull;&nbsp;
+  <a href="#why-easydock">Why EasyDock?</a>
+  &nbsp;&bull;&nbsp;
+  <a href="#building-from-source">Build from Source</a>
+</p>
 
 </div>
 
 ---
 
-## Overview
+## Why EasyDock?
 
-**EasyDock** ships two native executables (`EasyDock.exe` and the companion **EasyDock Hub** `EasyDockHub.exe`) powered by **GPUI**, **Direct3D 11**, and **DirectComposition**. It combines floating refractive glass islands, an Android-inspired **Apps Edge Panel**, a **Unified Top-Center Dynamic-Island Pill**, and the dedicated **EasyDock Hub** desktop settings experience.
+The default Windows taskbar stays locked across the bottom of every screen, eats up vertical workspace, buries system toggles inside separate menus, and offers little visual adaptation to your wallpaper or open apps. **EasyDock** reimagines Windows desktop navigation from first principles using **GPUI**, **Direct3D 11**, and **DirectComposition**:
+
+| Everyday Windows Friction | How EasyDock Makes It Effortless |
+| --- | --- |
+| **Static bottom bar steals vertical screen space** | **Edge Panel + Top Pill mode** hides chrome into a whisper-thin **Edge Handle** on the Left/Right border and a compact capsule at top-center — giving full screen height back to browsers, editors, and creative apps. |
+| **Hunting through scattered Start, Search, Tray & Quick Settings** | Hover the **Unified Top-Center Dynamic Island** once to reveal **Start**, **Search**, expandable **System Tray (`^`)**, **Security**, **Wi-Fi**, **Volume**, **Battery %**, **Clock**, and **Notifications** in one continuous capsule. |
+| **Clunky window switching & zero per-app feedback** | Hover any running app in the **Edge Panel** for crisp live window thumbnails, drag icons cleanly to reorder pins, or scroll the mouse wheel directly over **Volume** or an app icon to adjust audio levels on the fly. |
+| **Unreadable glass over dark vs. bright apps** | **Adaptive Backdrop Tone** samples real-time luminance behind every island via Desktop Duplication shaders and smoothly shifts light/dark foreground contrast automatically. |
+| **Native taskbar fighting alongside overlays** | EasyDock's self-hosted `--beside-guard` suppresses the native Windows taskbar cleanly while running and restores every monitor's exact work area the moment you exit. |
+| **Config files and app restarts to tweak look & feel** | Launch **EasyDock Hub (`EasyDockHub.exe`)** to switch **Liquid Glass**, **Translucent**, **Acrylic**, or **Solid**, adjust opacity (`15%–85%`), resize the Edge Handle, and tune behavior live with zero restarts. |
 
 ---
 
-## Key Features
+## Live Demos
 
-- **Unified Dynamic-Island Top Pill**
-  - Compact top-center capsule displaying time and notification badge when idle.
-  - Smoothly expands on hover to reveal **Start**, **Search**, **System Tray**, **Wi-Fi / Volume / Battery** quick controls, **Clock**, and **Notifications**.
-  - Matches the live refractive **Liquid Glass** or **Acrylic** theme across both unhovered and hovered states.
+See **EasyDock v2.1.0** in motion — powered by velocity-preserving critically damped Apple HIG springs across every hover glide, expansion, and flyout transition.
 
-- **Android-Inspired Apps Edge Panel**
-  - High-contrast **Edge Handle** dockable on either the **Left** or **Right** monitor edge with configurable handle width, height, vertical position, and hover timings.
-  - Glides open smoothly on hover with responsive icon magnification, live hover window previews, Recycle Bin & Downloads shortcuts, and drag-to-reorder pinning.
+<table>
+  <tr>
+    <td width="35%" align="center" valign="top">
+      <strong>Android-Inspired Apps Edge Panel</strong><br /><br />
+      <img src="assests/videos/Screen%20Recording%202026-12-16%20014411.gif" alt="EasyDock Edge Panel hover demo" /><br /><br />
+      <sub>Slim high-contrast Edge Handle glides smoothly into the full Apps Edge Panel on hover and collapses cleanly out of the way.</sub>
+    </td>
+    <td width="65%" align="center" valign="top">
+      <strong>Unified Dynamic-Island Pill &amp; Liquid Glass Flyouts</strong><br /><br />
+      <img src="assests/videos/Screen%20Recording%202026-12-16%20014449.gif" alt="EasyDock full desktop workflow demo" /><br /><br />
+      <sub>Seamless transition between idle Top Pill, expanded Search + System Tools, Edge Panel magnification, and refractive flyout panels.</sub>
+    </td>
+  </tr>
+</table>
 
-- **Themes & Real-Time Materials**
-  - **System / Light / Dark / Black (OLED)** palettes.
-  - **Translucent** theme with customizable surface tint opacity (`15%–85%`).
-  - **Acrylic** theme applying frosted blur and subtle micro-grain across the dock, Edge Panel, Top Pill, and flyout panels.
-  - Adaptive backdrop tone automatically adjusts light/dark ink contrast based on what sits behind each island.
+---
 
-- **Built-In System Flyouts & Taskbar Integration**
-  - Custom **Start & Search**, **Control Centre** (Wi-Fi, Bluetooth, Ethernet, Battery, Audio output devices, Brightness & Quick Toggles), **Calendar**, and **Notification Centre**.
-  - Self-hosted taskbar guard (`--beside-guard`) hides the native Windows taskbar cleanly while active and restores work areas reliably on exit.
+## Visual Tour
 
-- **EasyDock Hub (`EasyDockHub.exe`)**
-  - Dedicated desktop control & settings hub with live TOML synchronization (`settings.toml`) and one-click dock launch/restart:
-    - Launch **`EasyDockHub.exe`** directly
-    - **Right-click** anywhere on the **Top Pill** (idle or expanded) or **Edge Panel / Edge Handle** → **EasyDock Hub**
-    - **Right-click** the **Start** logo (`Win+X` menu) → **EasyDock Hub**
-    - Click the sliders icon in the **Start** menu footer
-    - Launch via CLI: `EasyDock.exe --hub` or `EasyDock.exe --settings`
+### 1. Unified Top-Center Dynamic-Island Pill
+Compact and distraction-free at rest with a crisp **double-line capsule bevel** and live clock — expanding smoothly on hover to surface every system tool.
+
+<table>
+  <tr>
+    <td width="35%" align="center" valign="middle">
+      <strong>Unhovered Idle Pill</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-16%20013747.gif" alt="Unhovered idle Top-Center Pill showing live time" /><br /><br />
+      <sub>Subtle concentric double-line edge rim with compact clock and optional unread badge indicator.</sub>
+    </td>
+    <td width="65%" align="center" valign="middle">
+      <strong>Expanded Pill on Hover</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-16%20013751.gif" alt="Expanded Top-Center Pill with Start, Search, Tray, Quick Status, Clock, and Notifications" /><br /><br />
+      <sub>Full access to Start, Search, Tray Overflow (<code>^</code>), Security, Wi-Fi, Volume, Battery %, Clock, and Notifications.</sub>
+    </td>
+  </tr>
+</table>
+
+### 2. Apps Edge Panel & Integrated Liquid Glass Flyouts
+Every system flyout anchors right below the Top Pill or beside the Edge Panel with matching refractive **Liquid Glass**, **Translucent**, or frosted **Acrylic** shaders.
+
+<table>
+  <tr>
+    <td width="28%" align="center" valign="top">
+      <strong>Apps Edge Panel &amp; Previews</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-16%20013735.gif" alt="Apps Edge Panel with live window hover preview thumbnail" /><br /><br />
+      <sub>Live thumbnail previews, active running indicators, Recycle Bin &amp; Downloads shortcuts.</sub>
+    </td>
+    <td width="36%" align="center" valign="top">
+      <strong>Start &amp; Unified Search</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-16%20013757.gif" alt="EasyDock Start & Search Liquid Glass flyout" /><br /><br />
+      <sub>Instant app &amp; file search, pinned grid, recent items, and quick power / Hub shortcuts.</sub>
+    </td>
+    <td width="36%" align="center" valign="top">
+      <strong>Control Centre</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-16%20013803.gif" alt="EasyDock Control Centre flyout with Wi-Fi, Bluetooth, Battery, Audio, and Brightness" /><br /><br />
+      <sub>One-click Wi-Fi 6, Bluetooth 5.2, Ethernet, Battery stats, live Audio &amp; Brightness sliders, and Night Light / Focus toggles.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top">
+      <strong>Calendar &amp; Clock</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-16%20013807.gif" alt="EasyDock Calendar flyout" /><br /><br />
+      <sub>Interactive month navigator with accent-highlighted today marker and live digital readout.</sub>
+    </td>
+    <td colspan="2" align="center" valign="top">
+      <strong>Notification Centre</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-16%20013814.gif" alt="EasyDock Notification Centre flyout" height="420" /><br /><br />
+      <sub>Grouped Windows app notifications with per-app icons, timestamps, and one-click clear actions.</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Core Capabilities
+
+- **Dual Executables — `EasyDock.exe` & `EasyDockHub.exe`**
+  - **`EasyDock.exe`**: Ultra-low-overhead overlay host rendering the Edge Panel, Classic Dock, Dynamic-Island Top Pill, live thumbnails, and custom flyouts.
+  - **`EasyDockHub.exe`**: Dedicated companion desktop control hub with live `settings.toml` synchronization and a **Launch / Restart Dock** action.
+
+- **Real-Time Materials & One-Tap Surface Switching**
+  - Switch **Dock, Edge Panel, Top Pill, Flyouts, and EasyDock Hub** simultaneously between **Liquid Glass**, **Translucent**, **Acrylic**, and **Solid** with customizable surface opacity (`15%–85%`), corner roundness (`0–32 px`), and light/dark/OLED themes.
+
+- **Power-User Interactions & Shortcuts**
+  - **Edge Handle Customization**: Dock on Left or Right edge; tune handle width (`4–24 px`), height (`60–360 px`), vertical placement (`10%–90%`), and hover delays.
+  - **Mouse-Wheel Audio**: Scroll directly over the Volume button for system volume, or over any app icon to tune that app's individual mixer volume.
+  - **Quick Menus**: Right-click anywhere on the Top Pill (idle or expanded), Edge Handle, or Start logo (`Win+X` replacement) for instant **EasyDock Hub** and shell controls; `Shift + Right-click` opens the full island context menu.
+  - **Keyboard Launchers**: Press `Win + 1..9` to launch, focus, or minimize dock apps directly; launch the Hub anytime via `EasyDock.exe --hub` or `EasyDock.exe --settings`.
+
+---
+
+## Quick Start (Pre-Built Release)
+
+1. Download **`EasyDock-v2.1.0-win64.zip`** (or both `EasyDock.exe` and `EasyDockHub.exe`) from the [**GitHub Releases**](https://github.com/Ummad-mk/cool-dock/releases/latest) page.
+2. Keep **`EasyDock.exe`** and **`EasyDockHub.exe`** in the same folder.
+3. Run **`EasyDock.exe`** to launch the dock (or open **`EasyDockHub.exe`** first to customize your layout, surface material, and Edge Handle sizing).
 
 ---
 
@@ -59,11 +153,11 @@
 
 | Crate | Responsibility |
 | --- | --- |
-| `crates/cool-dock` | Main `EasyDock.exe` UI, dock islands, flyouts, themes, tray/sysstate, and integrated Settings window |
-| `crates/rf-glass` | Custom DirectComposition + Desktop Duplication HLSL refractive Liquid Glass & Acrylic engine |
-| `crates/rf-win` | Windows shell interop, dock geometry & spring layout math, taskbar hiding, and media/system bridges |
-| `crates/rf-shellguard` | Taskbar strip guard (`tbwork`) and safe work-area restoration |
-| `crates/rf-core` | Core low-level helpers shared across workspace crates |
+| `crates/cool-dock` | `EasyDock.exe` & `EasyDockHub.exe` entrypoints, dock islands, Unified Top Pill, Edge Panel, flyouts, themes, tray/sysstate, and Hub UI |
+| `crates/rf-glass` | Custom DirectComposition + Desktop Duplication HLSL refractive Liquid Glass, frosted Acrylic blur, and Translucent shader engine |
+| `crates/rf-win` | Windows shell integration, dock spring & layout geometry, taskbar suppression, audio mixer, and media/system state bridges |
+| `crates/rf-shellguard` | Self-hosted taskbar strip guard (`tbwork`) and safe multi-monitor work-area restoration |
+| `crates/rf-core` | Core low-level Windows & imaging utilities shared across workspace crates |
 
 ---
 
@@ -77,7 +171,7 @@
 ```powershell
 cargo build --release --bin EasyDock --bin EasyDockHub
 ```
-The compiled executables are output to:
+Outputs:
 ```text
 target/release/EasyDock.exe
 target/release/EasyDockHub.exe
@@ -86,8 +180,10 @@ target/release/EasyDockHub.exe
 ### Run Unit Tests
 ```powershell
 cargo test -p rf-shellguard tbwork::
-cargo test -p rf-win dock::layout::
-cargo test -p rf-win dock::panel::
+cargo test -p rf-win --lib dock::layout::
+cargo test -p rf-win --lib dock::panel::
+cargo test -p rf-win --lib dock::magnify::
+cargo test -p rf-win --lib dock::spring::
 ```
 
 ---

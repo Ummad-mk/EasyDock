@@ -12,8 +12,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::settings::{
-    self, AnimPref, DockAppsWhere, DockLayoutMode, DockMagnify, DockPosition, DockSearch, EdgePanelSide, Settings,
-    ThemePref,
+    self, AnimPref, BackdropPref, DockAppsWhere, DockLayoutMode, DockMagnify, DockPosition, DockSearch, EdgePanelSide,
+    Settings, ThemePref,
 };
 use crate::settings_view::{
     SliderSpec, button, card, dropdown, hg_focus, section, shell, slider_dragged, slider_for, sw,
@@ -112,6 +112,7 @@ pub fn open_window(cx: &mut App) {
             ..Default::default()
         }),
         window_min_size: Some(size(px(680.), px(500.))),
+        window_background: theme::main_window_material(WindowBackgroundAppearance::Blurred),
         ..Default::default()
     };
     let _ = cx.open_window(opts, |window, cx| cx.new(|cx| SettingsAppView::new(window, cx)));
@@ -198,6 +199,86 @@ fn live_slider_row(
     card(p, icon, title, Some(desc), control)
 }
 
+fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> AnyElement {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Surface {
+        Glass,
+        Translucent,
+        Acrylic,
+        Solid,
+    }
+    let active = if s.dock_opaque {
+        Surface::Solid
+    } else if s.theme == ThemePref::Acrylic {
+        Surface::Acrylic
+    } else if s.theme == ThemePref::Translucent {
+        Surface::Translucent
+    } else {
+        Surface::Glass
+    };
+    let pills = [
+        (Surface::Glass, "Liquid Glass"),
+        (Surface::Translucent, "Translucent"),
+        (Surface::Acrylic, "Acrylic"),
+        (Surface::Solid, "Solid"),
+    ];
+    let row = h_flex().gap_1p5().flex_wrap().children(pills.into_iter().enumerate().map(|(ix, (mode, label))| {
+        let on = mode == active;
+        let bg = if on { p.accent } else { p.hover };
+        let fg = if on { p.accent_text } else { p.text };
+        let border = if on { p.accent } else { p.border };
+        div()
+            .id((id_prefix, ix))
+            .h(px(28.))
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .text_xs()
+            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+            .text_color(fg)
+            .cursor_pointer()
+            .when(!on, |d| d.hover(|st| st.bg(p.pressed)))
+            .child(label)
+            .on_click(move |_, _, cx| {
+                settings::update(cx, |st| match mode {
+                    Surface::Glass => {
+                        st.dock_opaque = false;
+                        st.backdrop = BackdropPref::Glass;
+                        if matches!(st.theme, ThemePref::Translucent | ThemePref::Acrylic) {
+                            st.theme = ThemePref::System;
+                        }
+                    }
+                    Surface::Translucent => {
+                        st.dock_opaque = false;
+                        st.backdrop = BackdropPref::Acrylic;
+                        st.theme = ThemePref::Translucent;
+                    }
+                    Surface::Acrylic => {
+                        st.dock_opaque = false;
+                        st.backdrop = BackdropPref::Acrylic;
+                        st.theme = ThemePref::Acrylic;
+                    }
+                    Surface::Solid => {
+                        st.dock_opaque = true;
+                        st.backdrop = BackdropPref::Solid;
+                    }
+                });
+            })
+    }));
+    card(
+        p,
+        L::Sparkles,
+        "Dock, Pill & Hub Material",
+        Some("Switch the Edge Panel, Top-Center Pill, flyouts, and EasyDock Hub together in one tap."),
+        row.into_any_element(),
+    )
+}
+
 fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     match cat {
         Category::Layout => {
@@ -209,6 +290,7 @@ fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec
             let h_close = ((ep.hover_close_ms.clamp(100, 800) - 100) / 50) as u8;
             vec![
                 section(p, "DOCK LAYOUT"),
+                surface_preset_row("sa-layout-surface", p, s),
                 card(
                     p,
                     L::LayoutGrid,
@@ -330,11 +412,12 @@ fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec
             let radius_opts: Vec<(u8, String)> = [0, 8, 12, 16, 20, 24, 28, 32].into_iter().map(|r| (r, format!("{r} px"))).collect();
             vec![
                 section(p, "THEME & TRANSLUCENCY"),
+                surface_preset_row("sa-app-surface", p, s),
                 card(
                     p,
                     L::Palette,
                     "Theme",
-                    Some("Choose System, Light, Dark, Black, Translucent, or frosted Acrylic glass."),
+                    Some("Applies to Dock, Edge Panel, Top Pill, flyouts, and EasyDock Hub."),
                     dropdown(
                         "sa-theme",
                         p,
@@ -347,7 +430,22 @@ fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec
                             (ThemePref::Translucent, "Translucent".into()),
                             (ThemePref::Acrylic, "Acrylic".into()),
                         ],
-                        |st, v| st.theme = v,
+                        |st, v| {
+                            st.theme = v;
+                            match v {
+                                ThemePref::Translucent | ThemePref::Acrylic => {
+                                    st.dock_opaque = false;
+                                    st.backdrop = BackdropPref::Acrylic;
+                                }
+                                ThemePref::Black => {
+                                    st.dock_opaque = true;
+                                    st.backdrop = BackdropPref::Solid;
+                                }
+                                ThemePref::System | ThemePref::Light | ThemePref::Dark => {
+                                    st.dock_opaque = false;
+                                }
+                            }
+                        },
                     ),
                 ),
                 live_slider_row(

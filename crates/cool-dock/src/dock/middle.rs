@@ -1438,8 +1438,8 @@ impl Render for MiddleIsland {
             self.pointer_left(cx);
         }
         let now = self.now_ms();
-        if !self.presence.settled(now) && self.frozen.is_none() {
-            // the bell is still coming in or going out: one more frame
+        if (!self.presence.settled(now) && self.frozen.is_none()) || host::edge_panel_moving(mon, cx) {
+            // the bell or Edge Panel spring is still moving: synchronize the next frame with the display
             window.request_animation_frame();
         }
         // What the icons do after a click, and the slides of the icons making room for one in the hand. At rest all of this is empty:
@@ -1606,12 +1606,13 @@ impl Render for MiddleIsland {
         let edge_anim = host::edge_panel_anim(mon, cx);
         let (physical_glass, content_opacity) = match edge_anim {
             Some(ea) if ea < 1.0 => {
-                let s_t = ea.clamp(0.05, 1.0);
+                let s_t = ea.clamp(0.04, 1.0);
                 let gw = physical_glass[2] * s_t;
-                let gh = (physical_glass[3] * (0.35 + 0.65 * s_t)).min(physical_glass[3]);
+                let gh = (physical_glass[3] * (0.52 + 0.48 * s_t)).min(physical_glass[3]);
                 let gx = if left_edge { physical_glass[0] } else { physical_glass[0] + physical_glass[2] - gw };
                 let gy = physical_glass[1] + (physical_glass[3] - gh) * 0.5;
-                ([gx, gy, gw, gh], ((ea - 0.18) / 0.82).clamp(0.0, 1.0))
+                let u = ((ea - 0.14) / 0.76).clamp(0.0, 1.0);
+                ([gx, gy, gw, gh], u * u * (3.0 - 2.0 * u))
             }
             _ => (physical_glass, 1.0),
         };

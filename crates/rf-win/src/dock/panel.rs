@@ -10,10 +10,10 @@ use super::layout::{DockEdge, Rect, px};
 /// The gap between an island's visible glass and the panel above it, logical px.
 pub const GAP: f32 = 8.0;
 
-/// Opening and closing take this long (eased).
-pub const ANIM_MS: u32 = 120;
+/// Opening and closing take this long (eased with Apple critically-damped spring).
+pub const ANIM_MS: u32 = 220;
 /// The panel rises this far (logical px) while it opens and sinks the same while it closes.
-pub const RISE_PX: f32 = 6.0;
+pub const RISE_PX: f32 = 8.0;
 
 /// A panel that has just been opened is not closed for losing the foreground before this many ms, unless it has been in front once
 /// (Windows needs a moment to hand the foreground over, and the window in front meanwhile is still the old one).
@@ -679,10 +679,10 @@ mod tests {
     }
 
     #[test]
-    fn opening_and_closing_ease_over_120_ms_and_end_on_the_resting_state() {
+    fn opening_and_closing_ease_over_anim_ms_and_end_on_the_resting_state() {
         let start = frame(0, true, true);
         assert_eq!((start.opacity, start.drop_px, start.done), (0.0, RISE_PX, false));
-        let mid = frame(60, true, true);
+        let mid = frame(ANIM_MS / 2, true, true);
         assert!(mid.opacity > 0.5 && mid.opacity < 1.0, "ease-out is ahead of linear: {mid:?}");
         assert!(mid.drop_px < RISE_PX / 2.0);
         let end = frame(ANIM_MS, true, true);
