@@ -1380,23 +1380,32 @@ impl Render for MiddleIsland {
         // the palette follows the tone (what is behind the glass), the fill below it is the island's own while the glass is not running
         let (pal, fallback) = super::host::frame_palette(&self.glass, window);
 
-        // Collapsed Android-inspired Edge Handle: thin translucent pill on the chosen Left/Right screen edge.
+        // Collapsed Android-inspired Edge Handle: high-contrast pill on the chosen Left/Right screen edge.
         if host::edge_panel_collapsed(mon, cx) {
             let inset = host::insets_on(mon, Kind::Middle, cx);
             let [ml, mt, mr, mb] = inset.margins;
             let size = window.viewport_size();
             let (pw, ph) = (f32::from(size.width), f32::from(size.height));
-            let gw = (pw - ml - mr).max(2.0);
+            let gw = (pw - ml - mr).max(3.0);
             let gh = (ph - mt - mb).max(20.0);
             let glass_px = [ml * env.scale, mt * env.scale, gw * env.scale, gh * env.scale];
             let r = (gw * 0.5).max(2.0);
             let parts = hit::parts(glass_px, r * env.scale, &[], (pw * env.scale).round() as i32, (ph * env.scale).round() as i32);
             host::set_middle_frame(mon, &self.glass, glass_px, parts, cx);
-            let rim = if pal.mix < 0.5 { gpui_kit::rgba(0xFFFFFF44) } else { gpui_kit::rgba(0x00000033) };
-            let grip = if pal.mix < 0.5 { gpui_kit::rgba(0xFFFFFF88) } else { gpui_kit::rgba(0x00000066) };
+            let dark = pal.mix < 0.5;
+            let fill_bg = if dark { gpui_kit::rgba(0x181B22D4) } else { gpui_kit::rgba(0xF5F7FBE0) };
+            let rim = if dark { gpui_kit::rgba(0xFFFFFF4D) } else { gpui_kit::rgba(0x00000038) };
+            let grip = if dark { gpui_kit::rgba(0xFFFFFFB8) } else { gpui_kit::rgba(0x18181BA8) };
+            let _ = fallback;
             return div()
+                .id("edge-handle-root")
                 .size_full()
                 .relative()
+                .on_hover(cx.listener(move |_, on: &bool, _, cx| {
+                    if *on {
+                        host::wake_edge_panel(mon, cx);
+                    }
+                }))
                 .child(
                     div()
                         .absolute()
@@ -1405,13 +1414,13 @@ impl Render for MiddleIsland {
                         .w(px(gw))
                         .h(px(gh))
                         .rounded(px(r))
-                        .when(fallback, |d| d.bg(pal.fallback_fill().hsla()))
+                        .bg(fill_bg)
                         .border_1()
                         .border_color(rim)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(div().w(px((gw * 0.42).max(2.0))).h(px((gh * 0.48).max(16.0))).rounded_full().bg(grip)),
+                        .child(div().w(px((gw * 0.48).clamp(2.0, 4.0))).h(px((gh * 0.48).max(16.0))).rounded_full().bg(grip)),
                 )
                 .into_any_element();
         }
@@ -1447,11 +1456,13 @@ impl Render for MiddleIsland {
         if super::thin::animating(mon, cx) {
             window.request_animation_frame();
         }
+        let left_edge = host::middle_edge(cx) == rf_win::dock::layout::DockEdge::Left;
         let mut inset = host::insets_on(mon, Kind::Middle, cx);
         inset.margins = inset.margins.map(|v| v / k);
         if vertical { inset.margins = [inset.margins[1], inset.margins[0], inset.margins[3], inset.margins[2]]; }
+        let pic_margins = if left_edge { [inset.margins[0], inset.margins[3], inset.margins[2], inset.margins[1]] } else { inset.margins };
         inset.growth /= k;
-        let [ml, _, mr, mb] = inset.margins;
+        let [ml, _, mr, mb] = pic_margins;
         // The window may be narrower than the icons want (the side islands and the screen leave it less): lay the icons out for the
         // island's real width at rest (the window less its margins), so none falls outside it.
         let size = window.viewport_size();
@@ -1482,9 +1493,9 @@ impl Render for MiddleIsland {
         let labels = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_labels);
         let baseline = BASELINE + if labels { LABEL_H } else { 0.0 };
         let pic = if compact {
-            super::thin::compact_picture(&frame, &self.slots, inset.margins, baseline, &sq)
+            super::thin::compact_picture(&frame, &self.slots, pic_margins, baseline, &sq)
         } else {
-            super::thin::picture(&frame, &self.slots, inset.margins, baseline, &sq)
+            super::thin::picture(&frame, &self.slots, pic_margins, baseline, &sq)
         };
         if self.rest_items != rest {
             self.min_told = None;
@@ -1497,7 +1508,7 @@ impl Render for MiddleIsland {
         self.last_glass = pic.glass;
         // (one list, reused: this runs on every frame of the magnification)
         self.last_icons.clear();
-        self.last_icons.extend(super::empty::middle_icon_boxes(&self.slots, &pic, inset.margins[1], baseline, DOT_DROP + if labels { LABEL_H } else { 0.0 }));
+        self.last_icons.extend(super::empty::middle_icon_boxes(&self.slots, &pic, pic_margins[1], baseline, DOT_DROP + if labels { LABEL_H } else { 0.0 }));
 
         // Where every item is drawn in this frame and how its picture is posed (the press, the answer to a click, being in the hand, the
         // slides of the icons making room). This comes before the window's region is made: the region is cut to the glass and the boxes
@@ -1553,7 +1564,15 @@ impl Render for MiddleIsland {
 
         // the glass and the part of the window that takes the pointer follow the frame (only what moved is sent on)
         let scale = env.unit();
-        let boxes: Vec<[f32; 4]> = pic.out_of_glass.iter().chain(&posed).map(|b| physical(plan::to_device(*b, scale))).collect();
+        let mirror_left = |b: [f32; 4]| -> [f32; 4] {
+            if left_edge {
+                let phys_w_dev = physical_w * scale;
+                [(phys_w_dev - b[0] - b[2]).max(0.0), b[1], b[2], b[3]]
+            } else {
+                b
+            }
+        };
+        let boxes: Vec<[f32; 4]> = pic.out_of_glass.iter().chain(&posed).map(|b| mirror_left(physical(plan::to_device(*b, scale)))).collect();
         let mut glass_px = plan::to_device(pic.glass, scale);
         // (the glass's bottom edge, which does not move while the dock grows or shrinks)
         let bottom_px = (pic.glass[1] + pic.glass[3]) * scale;
@@ -1577,7 +1596,7 @@ impl Render for MiddleIsland {
             super::thin::fit_glass(&mut glass_px, bottom_px, &sq, scale, full_px);
             glass_px[3] / env.scale
         };
-        let physical_glass = physical(glass_px);
+        let physical_glass = mirror_left(physical(glass_px));
         // the New Year's snow on the glass as it is drawn in this frame (seasonal.rs); none while the merged bar has taken the glass
         let snow = (crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(mon, cx))
             .then(|| crate::seasonal::snow_cap(Some(physical_glass.map(|v| v / env.scale)), rf_win::dock::layout::px(radius(), scale) as f32 / env.scale, pal.mix < 0.5));
@@ -1598,7 +1617,8 @@ impl Render for MiddleIsland {
                 DockItem::Separator => div()
                     .absolute()
                     .when(!vertical, |d| d.left(u(x)).bottom(u(mb + baseline + (ICON_REST - 36.0) * sq.icon / 2.0)).w(u(w)).h(u(36. * sq.icon)))
-                    .when(vertical, |d| d.top(u(x)).right(u(mb + baseline + (ICON_REST - 36.0) * sq.icon / 2.0)).h(u(w)).w(u(36. * sq.icon)))
+                    .when(vertical && !left_edge, |d| d.top(u(x)).right(u(mb + baseline + (ICON_REST - 36.0) * sq.icon / 2.0)).h(u(w)).w(u(36. * sq.icon)))
+                    .when(vertical && left_edge, |d| d.top(u(x)).left(u(mb + baseline + (ICON_REST - 36.0) * sq.icon / 2.0)).h(u(w)).w(u(36. * sq.icon)))
                     .bg(pal.separator().hsla())
                     .into_any_element(),
                 DockItem::App(_) | DockItem::Place(_) => {
@@ -1644,13 +1664,23 @@ impl Render for MiddleIsland {
                         picture
                     } else {
                         let g = grow * w;
-                        div().absolute().when(!vertical, |d| d.left(u(dx - g)).top(u(-up - g))).when(vertical, |d| d.top(u(dx - g)).left(u(-up - g))).w(u(w + 2.0 * g)).h(u(w + 2.0 * g)).opacity(opacity).child(picture).into_any_element()
+                        div()
+                            .absolute()
+                            .when(!vertical, |d| d.left(u(dx - g)).top(u(-up - g)))
+                            .when(vertical && !left_edge, |d| d.top(u(dx - g)).left(u(-up - g)))
+                            .when(vertical && left_edge, |d| d.top(u(dx - g)).left(u(up - g)))
+                            .w(u(w + 2.0 * g))
+                            .h(u(w + 2.0 * g))
+                            .opacity(opacity)
+                            .child(picture)
+                            .into_any_element()
                     };
                     div()
                         .id(("dock-item", ix))
                         .absolute()
                         .when(!vertical, |d| d.left(u(x)).bottom(u(mb + baseline)))
-                        .when(vertical, |d| d.top(u(x)).right(u(mb + baseline)))
+                        .when(vertical && !left_edge, |d| d.top(u(x)).right(u(mb + baseline)))
+                        .when(vertical && left_edge, |d| d.top(u(x)).left(u(mb + baseline)))
                         .w(u(w))
                         .h(u(w))
                         .cursor_pointer()
@@ -1730,7 +1760,15 @@ impl Render for MiddleIsland {
                             };
                             let (dw, dh) = (dw * size, dh * size);
                             // the mark stays under its icon: it is the icon's child, and the icons stand on one baseline
-                            d.child(div().absolute().when(!vertical, |d| d.bottom(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).left(u((w - dw) / 2.0)).w(u(dw)).h(u(dh))).when(vertical, |d| d.right(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).top(u((w - dw) / 2.0)).w(u(dh)).h(u(dw))).rounded_full().bg(color))
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .when(!vertical, |d| d.bottom(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).left(u((w - dw) / 2.0)).w(u(dw)).h(u(dh)))
+                                    .when(vertical && !left_edge, |d| d.right(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).top(u((w - dw) / 2.0)).w(u(dh)).h(u(dw)))
+                                    .when(vertical && left_edge, |d| d.left(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).top(u((w - dw) / 2.0)).w(u(dh)).h(u(dw)))
+                                    .rounded_full()
+                                    .bg(color),
+                            )
                         })
                         .on_mouse_down(MouseButton::Left, cx.listener(move |me, ev: &MouseDownEvent, _, cx| me.item_pressed(ix, ev.position, cx)))
                         .on_click(cx.listener(move |me, _, _, cx| me.click(ix, cx)))
@@ -1766,10 +1804,11 @@ impl Render for MiddleIsland {
         // The glass paints its own fill only while the engine's glass is not running. The window is bigger than the glass, so the fill is
         // the glass's rectangle in it (`pic.glass`), not the whole view; its colours are the tone's, as on main.
         let fill = fallback.then(|| {
+            let glass_x_phys = if left_edge { mb } else { pic.glass[1] };
             div()
                 .absolute()
                 .when(!vertical, |d| d.left(u(pic.glass[0])).top(u(pic.glass[1])).w(u(pic.glass[2])).h(px(glass_h)))
-                .when(vertical, |d| d.top(u(pic.glass[0])).left(u(pic.glass[1])).h(u(pic.glass[2])).w(px(glass_h)))
+                .when(vertical, |d| d.top(u(pic.glass[0])).left(u(glass_x_phys)).h(u(pic.glass[2])).w(px(glass_h)))
                 .rounded(u(radius()))
                 .bg(pal.fallback_fill().hsla())
         });

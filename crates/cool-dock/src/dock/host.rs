@@ -596,6 +596,26 @@ pub fn edge_panel_collapsed(mon: MonId, cx: &App) -> bool {
     cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.edge_open))
 }
 
+pub fn wake_edge_panel(mon: MonId, cx: &mut App) {
+    let changed = host_mut(cx).and_then(|h| {
+        if !h.prefs.split_mode() {
+            return None;
+        }
+        let d = h.dock_mut(mon)?;
+        if d.edge_open {
+            d.edge_leave_since = None;
+            return Some(false);
+        }
+        d.edge_open = true;
+        d.edge_hover_since = None;
+        d.edge_leave_since = None;
+        Some(true)
+    });
+    if changed == Some(true) {
+        request_layout(cx);
+    }
+}
+
 pub fn top_pill_collapsed(mon: MonId, cx: &App) -> bool {
     cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.top_pill_open))
 }
@@ -1897,14 +1917,16 @@ const PEEK_FOR: Duration = Duration::from_millis(1500);
 /// Auto-hide: how long the pointer may be away from the dock before it goes down, unless the setting says otherwise
 /// (`Settings::dock_autohide_delay`).
 const AUTOHIDE_AFTER: Duration = Duration::from_millis(900);
-/// Auto-hide: how often the pointer is looked at (only while the setting is on).
+/// Auto-hide / split-mode hover polling cadence: 20ms in split mode for responsive Edge Panel & Top Pill hover.
 const AUTOHIDE_EVERY: Duration = Duration::from_millis(80);
+const SPLIT_HOVER_EVERY: Duration = Duration::from_millis(20);
 
 /// Auto-hide (Settings > Dock, issue 112): the watch runs only while the setting is on. Turned on, the docks stay up until the pointer
 /// has been away from them for [`AUTOHIDE_AFTER`]; turned off, every dock comes back up.
 fn sync_autohide(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
-    let want = host.prefs.autohide || host.prefs.split_mode();
+    let split = host.prefs.split_mode();
+    let want = host.prefs.autohide || split;
     if want == host.autohide_watch.is_some() {
         return;
     }
@@ -1928,9 +1950,10 @@ fn sync_autohide(cx: &mut App) {
             d.inside_at = Some(now);
         }
     }
+    let interval = if split { SPLIT_HOVER_EVERY } else { AUTOHIDE_EVERY };
     let task = cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(AUTOHIDE_EVERY).await;
+            cx.background_executor().timer(interval).await;
             if !cx.update(autohide_step) {
                 break;
             }
