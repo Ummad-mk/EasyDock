@@ -98,7 +98,6 @@ fn read(entry: &Entry) -> Read {
 
 pub(super) fn kind_of(entry: &Entry) -> Kind {
     match entry {
-        Entry::StartMain => Kind::StartMain,
         Entry::Item(item) => match &item.target {
             Target::App { .. } => Kind::App,
             Target::Path { dir: true, .. } => Kind::Folder,
@@ -106,7 +105,6 @@ pub(super) fn kind_of(entry: &Entry) -> Kind {
             Target::Path { .. } => Kind::File,
             Target::Url { .. } => Kind::Link,
             Target::Web { .. } => Kind::Web,
-            // (a calculation's answer is the quick search's alone: it never comes here)
             Target::Setting { .. } | Target::Calc { .. } => Kind::Setting,
         },
     }
@@ -348,11 +346,6 @@ impl StartView {
             div().size(px(pane::ICON)).rounded(px(14.)).bg(pal.placeholder_fill().hsla()).flex().items_center().justify_center().child(Icon::new(icon).size(px(26.)).text_color(secondary)).into_any_element()
         };
         match entry {
-            Entry::StartMain => (
-                t!("Dosyaları aramak için rustyfiles'ı arka planda başlat").into(),
-                glyph(L::HardDrive),
-                Some(t!("Dosya dizini ana uygulamada tutulur; 10 dakika aranmazsa kendiliğinden kapanır").to_string()),
-            ),
             Entry::Item(item) => match &item.target {
                 Target::App { id, name } => {
                     let picture = self.app_picture(&AppEntry { id: id.clone(), name: name.clone() }, pane::ICON, pal, cx);
@@ -376,7 +369,7 @@ impl StartView {
                     Some(web_engine_name(cx.global::<Settings>().web_search).to_string()),
                 ),
                 Target::Setting { .. } | Target::Calc { .. } => (item.title.clone().into(), glyph(L::Settings), (!item.detail.is_empty()).then(|| item.detail.clone())),
-            },
+            }
         }
     }
 
@@ -505,14 +498,13 @@ mod tests {
         assert_eq!(kind_of(&item(Target::Url { url: "https://example.com".into() })), Kind::Link);
         assert_eq!(kind_of(&item(Target::Web { query: "q".into() })), Kind::Web);
         assert_eq!(kind_of(&item(Target::Setting { launch: "ms-settings:display".into(), name: "Ekran".into() })), Kind::Setting);
-        assert_eq!(kind_of(&Entry::StartMain), Kind::StartMain);
     }
 
     /// Every action of every kind has words and a picture, and no two actions of one kind read the same.
     #[test]
     fn the_actions_of_a_kind_can_be_told_apart() {
-        crate::dock_page::while_turkish(|| {
-            for kind in [Kind::App, Kind::Program, Kind::File, Kind::Folder, Kind::Link, Kind::Web, Kind::Setting, Kind::StartMain] {
+        crate::while_turkish(|| {
+            for kind in [Kind::App, Kind::Program, Kind::File, Kind::Folder, Kind::Link, Kind::Web, Kind::Setting] {
                 for f in [pane::Facts::default(), pane::Facts { has_program: true, pinned_start: true }] {
                     let acts = pane::actions(kind, f);
                     let labels: std::collections::HashSet<&str> = acts.iter().map(|a| face(*a, kind).1).collect();
@@ -520,9 +512,7 @@ mod tests {
                     assert!(labels.iter().all(|l| !l.trim().is_empty()));
                 }
             }
-            // opening a web search and starting the main app say what they do
             assert_ne!(face(pane::Act::Open, Kind::Web).1, face(pane::Act::Open, Kind::App).1);
-            assert_ne!(face(pane::Act::Open, Kind::StartMain).1, face(pane::Act::Open, Kind::App).1);
         });
     }
 }

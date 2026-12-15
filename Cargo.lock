@@ -652,19 +652,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "blake3"
-version = "1.8.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
-dependencies = [
- "arrayvec",
- "cc",
- "cfg-if",
- "constant_time_eq",
- "cpufeatures 0.3.2",
-]
-
-[[package]]
 name = "block"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5571,7 +5558,6 @@ dependencies = [
  "chardetng",
  "chrono",
  "encoding_rs",
- "log",
  "memchr",
  "parking_lot",
  "regex",
@@ -5605,7 +5591,6 @@ name = "rf-win"
 version = "2.1.0"
 dependencies = [
  "anyhow",
- "blake3",
  "cfb",
  "chrono",
  "crc32fast",
@@ -5615,7 +5600,6 @@ dependencies = [
  "image",
  "kamadak-exif",
  "log",
- "md-5",
  "notify",
  "parking_lot",
  "png 0.18.1",
@@ -5628,7 +5612,6 @@ dependencies = [
  "roxmltree 0.20.0",
  "serde",
  "serde_json",
- "sha1 0.10.7",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
@@ -6140,17 +6123,6 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
-]
-
-[[package]]
-name = "sha1"
-version = "0.10.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.2.17",
- "digest 0.10.7",
 ]
 
 [[package]]
@@ -8871,7 +8843,7 @@ dependencies = [
  "memchr",
  "nix",
  "pbkdf2 0.13.0",
- "sha1 0.11.0",
+ "sha1",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",

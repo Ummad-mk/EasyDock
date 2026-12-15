@@ -335,10 +335,25 @@ impl Default for EdgePanelSettings {
     }
 }
 
+/// Idle presentation mode for the Top-Center Dynamic-Island pill when not hovered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TopPillIdleStyle {
+    /// Medium Clock Pill on desktop; smoothly morphs to slim Edge-Panel-style strip when a maximized window is open.
+    #[default]
+    Adaptive,
+    /// Always use the medium Clock Pill when unhovered.
+    ClockPill,
+    /// Always use the slim Edge-Panel-style strip at top center when unhovered.
+    EdgeStrip,
+}
+
 /// Configuration for the Top-Center Dynamic-Island-style hover pill (Search + Tools).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TopPillSettings {
+    /// Idle presentation mode (Adaptive Desktop Clock <-> Maximized Edge Strip, Clock Pill, or Edge Strip).
+    pub idle_style: TopPillIdleStyle,
     /// Idle pill width in logical px.
     pub idle_width: f32,
     /// Idle pill height in logical px.
@@ -352,6 +367,7 @@ pub struct TopPillSettings {
 impl Default for TopPillSettings {
     fn default() -> Self {
         Self {
+            idle_style: TopPillIdleStyle::Adaptive,
             idle_width: 160.0,
             idle_height: 32.0,
             show_clock_in_idle: true,
@@ -967,7 +983,7 @@ pub struct Settings {
     /// Windows File Explorer's pictures in the context menus without the rest of its look (issue 407). Off.
     pub menu_windows_icons: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub toolbar_commands: Vec<crate::quick_commands::QuickCommand>,
+    pub toolbar_commands: Vec<serde_json::Value>,
     pub preview_width: f32,
     /// Where the preview pane sits: at the right of the list (the default) or under it. The key is written only for "bottom".
     #[serde(skip_serializing_if = "rf_core::previewpane::PreviewPos::is_right")]
@@ -1827,7 +1843,7 @@ impl Default for Settings {
             picker_size: None,
             sidebar_open: true,
             sidebar_rail: false,
-            sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            sidebar_width: 232.,
             sidebar_text_percent: 0,
             sidebar_compact: false,
             sidebar_medium: false,
@@ -2430,38 +2446,7 @@ enum FileRead {
     Read(Box<Settings>),
 }
 
-const DEFAULT_SIDEBAR_WIDTH: f32 = 232.;
-const DEFAULT_EXPLORER_SIDEBAR_WIDTH: f32 = 366.;
-
 impl Settings {
-    pub(crate) fn quick_search_file_limit(&self) -> usize {
-        self.quick_search_file_limit.clamp(1, crate::quick_search::MAX_FILE_RESULT_LIMIT)
-    }
-
-    /// Whether a sidebar section is folded shut (`sidebar_folded`).
-    pub(crate) fn sidebar_section_folded(&self, key: &str) -> bool {
-        self.sidebar_folded.iter().any(|k| k == key)
-    }
-
-    /// Folds a sidebar section shut, or opens a folded one again (a click on its heading).
-    pub(crate) fn toggle_sidebar_section(&mut self, key: &str) {
-        if self.sidebar_section_folded(key) {
-            self.sidebar_folded.retain(|k| k != key);
-        } else {
-            self.sidebar_folded.push(key.to_string());
-        }
-    }
-
-    /// Keep a user's existing single sidebar width when first enabling the separate Explorer width.
-    pub(crate) fn sidebar_width_for_explorer_look(&self) -> f32 {
-        self.explorer_sidebar_width.unwrap_or_else(|| {
-            if self.sidebar_width == DEFAULT_SIDEBAR_WIDTH {
-                DEFAULT_EXPLORER_SIDEBAR_WIDTH
-            } else {
-                self.sidebar_width
-            }
-        })
-    }
 
     /// Reads the file. With `set_aside_bad` an unreadable or broken file is moved aside (so the next save does not overwrite what
     /// the user may want to repair); a reader that is not the owner of the file leaves it where it is.
@@ -2668,26 +2653,8 @@ impl Settings {
     pub(crate) fn apply_side_effects(&self) {
         rf_win::dock::layout::set_radius(self.dock_corner_radius as f32);
         rf_win::dock::preview::set_size(self.dock_preview_size.max(1) as f32 / 100.0);
-        sync_name_index(self.name_index, &self.index_excluded, self.index_hard_drives, &self.index_drives, &self.index_clouds);
         crate::i18n::set(self.language);
-        crate::aliases::set(self.folder_aliases.clone());
-        crate::quick_search::set_file_search_options(self.show_hidden, self.quick_search_file_limit());
-        rf_win::openrules::set(self.open_rules.clone());
-        rf_win::openrules::set_open_alone(self.open_packaged_alone);
-        rf_win::shell::set_terminal(&self.terminal_path, &self.terminal_profile);
-        rf_win::git_program::set(&self.git_path);
-        rf_win::drives::set_hidden(rf_win::drives::mask_of_letters(&self.hidden_drives));
-        // (a text that is no colour is no colour: Windows' accent)
         rf_win::accent::set_override(rf_win::accent::parse_hex(&self.accent_color));
-        crate::background::sync_tray(self.run_in_background);
-        crate::background::sync_explorer_catch(self.catch_explorer_windows);
-        crate::themes::set(&self.theme_folder);
-        rf_win::thumb_disk::configure(
-            local_data_dir().map(|d| d.join("thumbcache")),
-            self.thumb_disk_cache,
-            rf_core::thumbcache::disk_limit_mb(self.thumb_disk_mb) as u64,
-        );
-        crate::quick_search::sync(self);
         // (the system's own short date and time for the "System" style and older dates, issue 59; set once)
         rf_core::format::set_system_format(rf_win::datefmt::short_date_time);
         rf_core::format::set_system_date(rf_win::datefmt::short_date);
@@ -2712,7 +2679,6 @@ impl Settings {
         ANIM.store(if dock_still { AnimPref::Off as u8 } else { self.animations as u8 }, Ordering::Relaxed);
         SCROLLBAR_ALWAYS.store(self.scrollbar_always, Ordering::Relaxed);
         DOCK_HYPERTASK.store(self.dock_hypertask, Ordering::Relaxed);
-        // HyperGlass: the engine redraws every glass window once when the look changes, and does nothing for the same look again
         HG_SURFACE.store(self.hg_surface.min(100), Ordering::Relaxed);
         rf_win::glass::set_look(self.hyperglass_look());
         rf_win::glass::set_freeze_when_behind(self.hg_freeze_behind);
@@ -2722,23 +2688,16 @@ impl Settings {
         COMPACT_ITEMS.store(self.compact_items, Ordering::Relaxed);
         TILE_NAME_LINES.store(self.tile_name_lines.clamp(2, 4), Ordering::Relaxed);
         TILE_SIZE_LINE.store(self.tile_size_line, Ordering::Relaxed);
-        crate::places::RECENT_ARRIVALS.store(self.recent_arrivals, Ordering::Relaxed);
-        rf_win::dnd::set_plain_drag(match self.plain_drag {
-            PlainDrag::Auto => 0,
-            PlainDrag::Move => 1,
-            PlainDrag::Copy => 2,
-        });
-        rf_win::embedded_thumb::set_enabled(self.own_thumbnails);
-        let wanted_dark = match self.theme {
+        rf_win::menu_theme::set_wanted(match self.theme {
             ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => None,
             ThemePref::Light => Some(false),
             ThemePref::Dark | ThemePref::Black => Some(true),
-        };
-        // (Windows' own menus shown by this process: the classic context menu, issue 211)
-        rf_win::menu_theme::set_wanted(wanted_dark);
-        // every GPUI window's frame and material from its first frame: a light app on a dark Windows opened its menus black and kept
-        // them dark-tinted
-        gpui_windows::set_frame_dark(wanted_dark);
+        });
+        gpui_windows::set_frame_dark(match self.theme {
+            ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => None,
+            ThemePref::Light => Some(false),
+            ThemePref::Dark | ThemePref::Black => Some(true),
+        });
         THEME.store(
             match self.theme {
                 ThemePref::System => 0,
@@ -2758,8 +2717,7 @@ impl Settings {
             IconThemePref::Windows | IconThemePref::Legacy => 0,
         }, Ordering::Relaxed);
         *ICON_PACK.get_or_init(|| parking_lot::RwLock::new(String::new())).write() = self.icon_theme_pack.clone();
-        // An explicit RUSTYFILES_RENDERER env var wins (debugging).
-        if std::env::var_os("RUSTYFILES_RENDERER").is_none() {
+        if std::env::var_os("EASYDOCK_RENDERER").or_else(|| std::env::var_os("RUSTYFILES_RENDERER")).is_none() {
             gpui_windows::hybrid::set_mode(renderer_mode(self.renderer, crate::background::DOCK_PROCESS.load(Ordering::Relaxed)));
         }
     }
@@ -2837,60 +2795,19 @@ pub fn apply_component_theme(cx: &mut App) {
 
 /// Rasterize the common pack icons before the next paint. A new pack (or a new light/dark variant)
 /// would otherwise make the first folder render parse every SVG on the UI thread.
-pub fn prewarm_icon_pack(cx: &mut App) {
-    let s = cx.global::<Settings>();
-    if s.icon_theme != IconThemePref::Freedesktop || s.icon_theme_pack.is_empty() {
-        return;
-    }
-    // COM known-folder lookups happen once here, before rows ask for their icon names.
-    crate::icon_theme::prewarm_known_folders();
-    let pack = s.icon_theme_pack.clone();
-    cx.spawn(async move |cx| {
-        cx.background_executor().spawn(async move { crate::icon_theme::prewarm(&pack) }).await;
-        cx.update(|cx| cx.refresh_windows());
-    })
-    .detach();
-}
+pub fn prewarm_icon_pack(_cx: &mut App) {}
 
 /// Mutates the global settings, applies side effects, saves in the background and refreshes windows.
 pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
-    let old = cx.global::<Settings>().clone();
-    let explorer_theme_before = old.windows_file_explorer_theme;
     cx.update_global::<Settings, _>(|s, _| f(s));
     let s = cx.global::<Settings>().clone();
-    // (DirectLook reads both from the file: the explorer theme, and background mode for whether it shows its own tray icon)
-    let directlook_reload = s.windows_file_explorer_theme != explorer_theme_before || s.run_in_background != old.run_in_background;
-    // the dialog DLL reads its per-app list from a file of its own (issue 371)
-    if s.dialog_windows_apps != old.dialog_windows_apps {
-        crate::picker::mirror_windows_apps(s.dialog_windows_apps.clone());
-    }
-    if s.state_api != old.state_api {
-        crate::state_api::apply(s.state_api, cx);
-    }
     s.apply_side_effects();
     apply_component_theme(cx);
-    let icon_pack_changed = s.icon_theme != old.icon_theme || s.icon_theme_pack != old.icon_theme_pack;
-    let theme_changed = s.theme != old.theme;
     std::thread::spawn(move || {
         s.save();
-        // after the save, or DirectLook reads the old value (two tray icons once background mode was turned on)
-        if directlook_reload {
-            crate::look::ipc::send(crate::look::ipc::Msg::Reload, false);
-        }
         // after the save: the dock process reads the file when it is told to reload
         crate::dock::control::sync_process(&s);
     });
-    // (Ferry follows its settings: started, stopped, started anew, or shown to others differently)
-    crate::ferry::apply(cx);
-    if icon_pack_changed || theme_changed {
-        // A newly installed pack must be visible without a restart, and a system-theme switch must pick the other variant.
-        crate::icon_theme::clear_caches();
-        crate::image_cache::clear_for_pack_change(cx);
-    }
-    if icon_pack_changed {
-        crate::icon_theme::refresh_packs();
-        prewarm_icon_pack(cx);
-    }
     cx.refresh_windows();
 }
 
@@ -2898,15 +2815,8 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 /// written once the changes have settled (the pane resize does the same), so a drag is not hundreds of writes.
 pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let old = cx.global::<Settings>().clone();
     cx.update_global::<Settings, _>(|s, _| f(s));
     cx.global::<Settings>().apply_side_effects();
-    let look_changed = old.theme != cx.global::<Settings>().theme;
-    if look_changed {
-        crate::icon_theme::clear_caches();
-        crate::image_cache::clear_for_pack_change(cx);
-        prewarm_icon_pack(cx);
-    }
     cx.refresh_windows();
     let mine = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
     cx.spawn(async move |cx| {
@@ -2928,22 +2838,6 @@ pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn hypersearch_file_result_limit_defaults_and_survives_save_and_load() {
-        let mut settings = super::Settings::parse_lenient("quick_search = true\n").unwrap();
-        assert_eq!(settings.quick_search_file_limit(), 7);
-
-        settings.quick_search_file_limit = 30;
-        let text = toml::to_string_pretty(&settings).unwrap();
-        let mut restored = super::Settings::parse_migrated(&text).unwrap();
-        assert_eq!(restored.quick_search_file_limit(), 30);
-
-        restored.quick_search_file_limit = 0;
-        assert_eq!(restored.quick_search_file_limit(), 1);
-        restored.quick_search_file_limit = usize::MAX;
-        assert_eq!(restored.quick_search_file_limit(), 60);
-    }
-
     /// Issue 1800: an FTP folder pinned to the sidebar came back as `ftp:\...`. The settings file keeps it as it was.
     #[test]
     fn an_ftp_pin_survives_a_save_and_a_load() {
@@ -3124,26 +3018,6 @@ show_hidden = true").unwrap();
         assert!(odd.show_hidden);
     }
 
-    /// A click on a sidebar section's heading folds it, a second click opens it; the other sections stay as they were, and the
-    /// state survives the settings file. A file from before folding has every section open and gains no key until one is folded.
-    #[test]
-    fn a_sidebar_section_folds_and_opens_again_and_is_kept() {
-        let mut s = Settings::default();
-        assert!(!s.sidebar_section_folded("drives"), "every section starts open");
-        assert!(!toml::to_string_pretty(&s).unwrap().contains("sidebar_folded"), "default settings must not gain keys");
-        s.toggle_sidebar_section("drives");
-        s.toggle_sidebar_section("tags");
-        assert!(s.sidebar_section_folded("drives") && s.sidebar_section_folded("tags"));
-        assert!(!s.sidebar_section_folded("pinned"), "folding one section leaves the others open");
-        let back: Settings = toml::from_str(&toml::to_string_pretty(&s).unwrap()).unwrap();
-        assert!(back.sidebar_section_folded("drives") && back.sidebar_section_folded("tags"), "kept across a restart");
-        s.toggle_sidebar_section("drives");
-        assert!(!s.sidebar_section_folded("drives"), "a second click opens it again");
-        assert_eq!(s.sidebar_folded, ["tags"], "opened, it leaves nothing behind");
-        let old: Settings = toml::from_str("sidebar_hidden = [\"network\"]").unwrap();
-        assert!(old.sidebar_folded.is_empty());
-    }
-
     #[test]
     fn menu_prefs_default_to_true() {
         use crate::settings::MenuPrefs;
@@ -3183,7 +3057,7 @@ pub fn app_dir() -> Option<std::path::PathBuf> {
 
 #[cfg(test)]
 mod lenient_tests {
-    use super::{DEFAULT_EXPLORER_SIDEBAR_WIDTH, DEFAULT_SIDEBAR_WIDTH, Settings};
+    use super::Settings;
 
     #[test]
     fn popup_material_defaults_to_automatic_and_parses_saved_choices() {
@@ -3223,13 +3097,7 @@ mod lenient_tests {
     #[test]
     fn windows_file_explorer_theme_defaults_off_and_round_trips() {
         assert!(!Settings::default().windows_file_explorer_theme);
-        assert_eq!(Settings::default().sidebar_width, DEFAULT_SIDEBAR_WIDTH);
         assert_eq!(Settings::default().explorer_sidebar_width, None);
-        assert_eq!(Settings::default().sidebar_width_for_explorer_look(), DEFAULT_EXPLORER_SIDEBAR_WIDTH);
-        assert_eq!(
-            Settings { sidebar_width: 420., ..Default::default() }.sidebar_width_for_explorer_look(),
-            420.
-        );
         assert!(!Settings::parse_lenient("theme = \"dark\"\n").unwrap().windows_file_explorer_theme, "older settings files omit the new option");
 
         let enabled = Settings { windows_file_explorer_theme: true, explorer_sidebar_width: Some(410.), ..Default::default() };
@@ -3238,7 +3106,6 @@ mod lenient_tests {
         let back = Settings::parse_lenient(&text).unwrap();
         assert!(back.windows_file_explorer_theme);
         assert_eq!(back.explorer_sidebar_width, Some(410.));
-        assert_eq!(back.sidebar_width_for_explorer_look(), 410.);
     }
 
     #[test]
@@ -3418,98 +3285,6 @@ theme = \"dark\"
         let lenient_back = Settings::parse_lenient(&text).unwrap();
         assert!(lenient_back.statusbar_media_duration);
     }
-}
-
-/// Starts or stops the name index when the setting changes. The first start waits a few seconds
-/// so it never competes with opening the window.
-fn sync_name_index(on: bool, excluded: &[String], hard_drives: bool, drives: &[String], clouds: &[String]) {
-    use std::sync::atomic::{AtomicU8, Ordering};
-    // DirectLook reads these settings too: the index is rustyfiles' (a second indexer would walk
-    // every drive again and write the same index files)
-    if crate::background::side_process() {
-        return;
-    }
-    // 0 = not decided yet, 1 = off, 2 = on
-    static STATE: AtomicU8 = AtomicU8::new(0);
-    static EXCLUDED: parking_lot::Mutex<Option<Vec<String>>> = parking_lot::Mutex::new(None);
-    static HARD_DRIVES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    static DRIVES: parking_lot::Mutex<Option<Vec<String>>> = parking_lot::Mutex::new(None);
-    static CLOUDS: parking_lot::Mutex<Option<Vec<String>>> = parking_lot::Mutex::new(None);
-    let list_changed = {
-        let mut e = EXCLUDED.lock();
-        let excluded_changed = e.as_deref() != Some(excluded);
-        let mut c = CLOUDS.lock();
-        let clouds_changed = c.as_deref() != Some(clouds);
-        if clouds_changed {
-            *c = Some(clouds.to_vec());
-        }
-        // the cloud folders not picked for the index are left out of their drive's walk like
-        // folders the user excluded (the walk does enter cloud folders, issue 885); the skip
-        // list is rebuilt only when one of its two sources changed
-        if excluded_changed || clouds_changed {
-            let picked: Vec<String> = clouds.iter().map(|s| s.trim_end_matches('\\').to_lowercase()).collect();
-            let mut skip: Vec<std::path::PathBuf> = excluded.iter().map(std::path::PathBuf::from).collect();
-            for r in rf_win::syncroots::list() {
-                let p = r.path.to_string_lossy().trim_end_matches('\\').to_lowercase();
-                if !picked.iter().any(|k| *k == p) {
-                    skip.push(r.path.clone());
-                }
-            }
-            rf_win::nameindex::set_excluded(&skip);
-        }
-        if excluded_changed {
-            *e = Some(excluded.to_vec());
-        }
-        // (hard drives in or out: another set of roots, started anew like a changed list)
-        let mut changed = HARD_DRIVES.swap(hard_drives, Ordering::Relaxed) != hard_drives || excluded_changed || clouds_changed;
-        let mut d = DRIVES.lock();
-        if d.as_deref() != Some(drives) {
-            *d = Some(drives.to_vec());
-            // a letter taken in or out is another set of roots, started anew like a changed list
-            changed = true;
-        }
-        changed
-    };
-    let want = if on { 2 } else { 1 };
-    let was = STATE.swap(want, Ordering::Relaxed);
-    // a changed exclusion list rebuilds a running index (the fresh walk leaves the folders out); so do hard drives taken in or out
-    if was == want && !(on && list_changed && was != 0) {
-        return;
-    }
-    if !on {
-        std::thread::spawn(rf_win::indexer::stop);
-        return;
-    }
-    let delay = if was == 0 { 5 } else { 0 };
-    let drives = drives.to_vec();
-    let clouds = clouds.to_vec();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(delay));
-        // extra instances (tests, the speed test's) leave it to the main one
-        // (RUSTYFILES_INDEX=1 indexes there too, for testing)
-        let extra = (std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_some() || std::env::var_os("RUSTYFILES_INSTANCE").is_some()) && std::env::var_os("RUSTYFILES_INDEX").is_none();
-        if STATE.load(Ordering::Relaxed) != 2 || std::env::var_os("RUSTYFILES_NO_INDEX").is_some() || extra {
-            return;
-        }
-        // a copy with its own settings folder (tests, portable) keeps its index there too
-        let dir = match std::env::var_os("RUSTYFILES_CONFIG_DIR").map(std::path::PathBuf::from).or_else(rf_win::portable::data_dir) {
-            Some(cfg) => cfg.join("index"),
-            None => std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("rustyfiles").join("index"),
-        };
-        // RUSTYFILES_INDEX_ROOTS="E:\;F:\" picks the roots (testing)
-        let roots = match std::env::var("RUSTYFILES_INDEX_ROOTS") {
-            Ok(v) => v.split(';').filter(|s| !s.is_empty()).map(std::path::PathBuf::from).collect(),
-            // the drives picked one by one (empty: the automatic set — every local fixed
-            // NTFS/ReFS drive, plus hard drives per the setting; network drives only when
-            // picked) and the cloud folders picked on top (issue 885)
-            Err(_) => {
-                let mut roots = if drives.is_empty() { rf_win::indexer::local_roots(HARD_DRIVES.load(Ordering::Relaxed)) } else { rf_win::indexer::roots_for_letters(&drives) };
-                roots.extend(clouds.iter().map(std::path::PathBuf::from));
-                roots
-            }
-        };
-        rf_win::indexer::start(roots, dir);
-    });
 }
 
 #[cfg(test)]
@@ -3774,6 +3549,7 @@ dock_own_notifications = 3
                 hover_close_ms: 300,
             },
             dock_top_pill: super::TopPillSettings {
+                idle_style: super::TopPillIdleStyle::ClockPill,
                 idle_width: 180.0,
                 idle_height: 30.0,
                 show_clock_in_idle: false,

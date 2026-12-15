@@ -408,44 +408,6 @@ pub fn clear_lens(hwnd: isize, slot: u8, fade: bool) {
     }
 }
 
-/// What a frame did with the tab strip at the top of the window, for [`lens_plan`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub(crate) struct StripFrame {
-    /// The strip is built and on the screen this frame.
-    pub on_screen: bool,
-    /// A tab of it took the tab lens (the selected tab, when the strip shows its tabs over glass).
-    pub tab_claimed: bool,
-    /// The "+" button took its round lens.
-    pub plus_claimed: bool,
-}
-
-/// What a frame does with the window's lens slots, decided apart from the UI so it can be tested.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct LensPlan {
-    /// Take the sidebar's lens out: `Some(fade)`.
-    pub clear_sidebar: Option<bool>,
-    /// The focused pane owns the settings lens; with no owner the settings lens is taken out (at once).
-    pub settings_owner: bool,
-    /// Take the selected tab's lens out: `Some(fade)`. It fades while the strip is still there (no tab selected), and goes at once when
-    /// the strip is not shown.
-    pub clear_tab: Option<bool>,
-    /// Take the "+" button's lens out, the same way.
-    pub clear_new_tab: Option<bool>,
-}
-
-/// `glass_on`: this window shows glass. `sidebar_on_screen`: the full sidebar is built this frame (not hidden, not the rail).
-/// `sidebar_claimed`: a selected row of it took the lens. `settings_focused`: the focused pane of the shown tab is on Settings.
-/// `strip`: what the tab strip did this frame. (The window has one tab strip for all its panes, so there is no strip of an unfocused
-/// pane to keep apart: the tab lens is always the active tab's.)
-pub(crate) fn lens_plan(glass_on: bool, sidebar_on_screen: bool, sidebar_claimed: bool, settings_focused: bool, strip: StripFrame) -> LensPlan {
-    LensPlan {
-        clear_sidebar: (glass_on && !sidebar_claimed).then_some(sidebar_on_screen),
-        settings_owner: glass_on && settings_focused,
-        clear_tab: (glass_on && !strip.tab_claimed).then_some(strip.on_screen),
-        clear_new_tab: (glass_on && !strip.plus_claimed).then_some(strip.on_screen),
-    }
-}
-
 /// The window's glass ends, fails or starts afresh, or the window closes: the engine drops the lenses with it, so what the app
 /// remembers having sent is void; the next glass gets the lenses sent again.
 pub fn forget_window(hwnd: isize) {
@@ -613,50 +575,6 @@ mod tests {
         assert!(!super::shown(41) && super::shown(42));
         super::set_shown(42, false);
         assert!(!super::shown(42));
-    }
-
-    #[test]
-    fn a_frame_without_a_claim_clears_and_the_focused_pane_owns_the_settings_lens() {
-        use super::{LensPlan, StripFrame, lens_plan};
-        let none = StripFrame::default();
-        let both = StripFrame { on_screen: true, tab_claimed: true, plus_claimed: true };
-        // sidebar on screen with a selected row, the focused pane on Settings: nothing is cleared, the pane owns the lens
-        assert_eq!(
-            lens_plan(true, true, true, true, both),
-            LensPlan { clear_sidebar: None, settings_owner: true, clear_tab: None, clear_new_tab: None }
-        );
-        // no selected row but the sidebar is there: the pill fades out
-        assert_eq!(lens_plan(true, true, false, false, both).clear_sidebar, Some(true));
-        // the sidebar hidden, collapsed to the rail or too narrow for the window: it takes the pill away at once
-        assert_eq!(lens_plan(true, false, false, false, both).clear_sidebar, Some(false));
-        // the focused pane of a split tab is a folder (the other pane may show Settings): no pane owns the settings lens
-        assert!(!lens_plan(true, true, true, false, both).settings_owner);
-        // without glass nothing is planned at all, whatever the strip did
-        assert_eq!(
-            lens_plan(false, true, false, true, none),
-            LensPlan { clear_sidebar: None, settings_owner: false, clear_tab: None, clear_new_tab: None }
-        );
-    }
-
-    #[test]
-    fn the_tab_lenses_follow_the_strip() {
-        use super::{StripFrame, lens_plan};
-        let plan = |glass_on, strip| lens_plan(glass_on, true, true, false, strip);
-        // shown: the selected tab and the "+" button have their lenses, nothing is cleared
-        let shown = StripFrame { on_screen: true, tab_claimed: true, plus_claimed: true };
-        assert_eq!((plan(true, shown).clear_tab, plan(true, shown).clear_new_tab), (None, None));
-        // the strip is built but no tab is selected (a tab that cannot be drawn): the tab pill fades, the "+" stays
-        let no_tab = StripFrame { tab_claimed: false, ..shown };
-        assert_eq!((plan(true, no_tab).clear_tab, plan(true, no_tab).clear_new_tab), (Some(true), None));
-        // the strip is not shown this frame: both go at once, without a fade over whatever replaced it
-        let hidden = StripFrame::default();
-        assert_eq!((plan(true, hidden).clear_tab, plan(true, hidden).clear_new_tab), (Some(false), Some(false)));
-        // no glass: the lenses are not touched (the engine has none and the memory is forgotten with the glass)
-        assert_eq!((plan(false, hidden).clear_tab, plan(false, hidden).clear_new_tab), (None, None));
-        assert_eq!((plan(false, shown).clear_tab, plan(false, shown).clear_new_tab), (None, None));
-        // the tab lens and the "+" lens are decided apart
-        let only_plus = StripFrame { on_screen: true, tab_claimed: false, plus_claimed: true };
-        assert_eq!((plan(true, only_plus).clear_tab, plan(true, only_plus).clear_new_tab), (Some(true), None));
     }
 
     #[test]

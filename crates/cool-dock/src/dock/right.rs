@@ -1029,30 +1029,32 @@ impl Render for RightIsland {
 
         // Unified Dynamic-Island Top-Center Pill in EdgeAndTopPill mode.
         let top_pill = super::host::top_pill_anim(mon, cx);
-        if super::host::top_pill_moving(mon, cx) {
-            window.request_animation_frame();
-        }
+        let top_compact = super::host::top_pill_compact(mon, cx);
         if let Some((_, anim)) = top_pill
-            && anim < 0.35
+            && anim <= 0.14
         {
-            let t = ((0.35 - anim) / 0.35).clamp(0.0, 1.0);
-            let idle_alpha = t * t * (3.0 - 2.0 * t);
+            let smooth = |x: f32| {
+                let u = x.clamp(0.0, 1.0);
+                u * u * (3.0 - 2.0 * u)
+            };
+            let idle_alpha = smooth((0.14 - anim) / 0.14);
+            let clock_alpha = idle_alpha * (1.0 - smooth((top_compact - 0.12) / 0.45));
             let tp = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_top_pill).unwrap_or_default();
             let dark = pal.mix < 0.5;
-            let mut outer_rim: Hsla = if dark { gpui_kit::rgba(0xFFFFFF42) } else { gpui_kit::rgba(0x00000026) }.into();
+            let mut outer_rim: Hsla = if dark { gpui_kit::rgba(0xFFFFFF46) } else { gpui_kit::rgba(0x00000028) }.into();
             outer_rim.a *= idle_alpha;
-            let mut inner_rim: Hsla = if dark { gpui_kit::rgba(0xFFFFFF30) } else { gpui_kit::rgba(0x0000001A) }.into();
-            inner_rim.a *= idle_alpha;
+            let mut inner_rim: Hsla = if dark { gpui_kit::rgba(0xFFFFFF2A) } else { gpui_kit::rgba(0x00000018) }.into();
+            inner_rim.a *= idle_alpha * (1.0 - top_compact * 0.65);
             let fg = pal.text().hsla();
             let unread = badge.filter(|&n| n > 0);
             let accent: Hsla = gpui_kit::rgb(super::host::env_on(mon, cx).accent).into();
-            let inner_inset = (3.0 * k).max(2.5);
+            let inner_inset = ((2.6 * k).max(2.0)) * (1.0 - top_compact * 0.55);
             return super::host::island_box(pal, fallback, k)
                 .id("top-pill-idle")
                 .relative()
                 .size_full()
                 .rounded_full()
-                .px(px(14.0))
+                .when(top_compact < 0.6, |d| d.px(px(14.0)))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1060,11 +1062,11 @@ impl Render for RightIsland {
                 .on_mouse_up(MouseButton::Right, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.right_click(ev.position, true, cx)))
                 .child(div().absolute().inset_0().rounded_full().border_1().border_color(outer_rim))
                 .child(div().absolute().inset(px(inner_inset)).rounded_full().border_1().border_color(inner_rim))
-                .when(tp.show_clock_in_idle, |d| {
-                    d.child(div().opacity(idle_alpha).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(self.lines.time.clone()))
+                .when(tp.show_clock_in_idle && clock_alpha > 0.02, |d| {
+                    d.child(div().opacity(clock_alpha).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(self.lines.time.clone()))
                 })
-                .when(tp.show_notif_dot_in_idle && unread.is_some(), |d| {
-                    d.child(div().opacity(idle_alpha).w(px(7.0)).h(px(7.0)).rounded_full().bg(accent))
+                .when(tp.show_notif_dot_in_idle && unread.is_some() && clock_alpha > 0.02, |d| {
+                    d.child(div().opacity(clock_alpha).w(px(7.0)).h(px(7.0)).rounded_full().bg(accent))
                 })
                 .into_any_element();
         }
@@ -1200,16 +1202,15 @@ impl Render for RightIsland {
                     })
                     .on_click(move |_, _, cx| {
                         let own = cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dock_own_start);
-                        let hyper = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_search_hypersearch);
-                        if own && !hyper {
+                        if own {
                             super::panel::toggle_start_on(mon, cx);
                         } else {
-                            super::actions::open_quick_search();
+                            rf_win::dock::triggers::search();
                         }
                     })
             });
             let content_alpha = {
-                let u = ((anim - 0.24) / 0.68).clamp(0.0, 1.0);
+                let u = ((anim - 0.16) / 0.72).clamp(0.0, 1.0);
                 u * u * (3.0 - 2.0 * u)
             };
             h_flex()
@@ -1228,16 +1229,29 @@ impl Render for RightIsland {
                         .bg(pal.separator().hsla()),
                 )
         });
-        let pill_rim = (top_pill.is_some() && fallback).then(|| if dark { gpui_kit::rgba(0xFFFFFF30) } else { gpui_kit::rgba(0x0000001C) });
+        let expanded_double_rim = top_pill.map(|(_, a)| {
+            let u = ((a - 0.12) / 0.72).clamp(0.0, 1.0);
+            let fade = u * u * (3.0 - 2.0 * u);
+            let mut outer: Hsla = if dark { gpui_kit::rgba(0xFFFFFF46) } else { gpui_kit::rgba(0x00000028) }.into();
+            let mut inner: Hsla = if dark { gpui_kit::rgba(0xFFFFFF2A) } else { gpui_kit::rgba(0x00000018) }.into();
+            outer.a *= fade;
+            inner.a *= fade;
+            (outer, inner, (2.8 * k).max(2.2))
+        });
         let row_opacity = top_pill.map_or(1.0, |(_, a)| {
-            let u = ((a - 0.24) / 0.68).clamp(0.0, 1.0);
+            let u = ((a - 0.16) / 0.72).clamp(0.0, 1.0);
             u * u * (3.0 - 2.0 * u)
         });
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         super::host::island_box(pal, fallback, k)
-            .when_some(pill_rim, |d, rim| d.rounded(px(rf_win::dock::layout::radius() * k)).border_1().border_color(rim))
+            .relative()
+            .when_some(expanded_double_rim, |d, (outer, inner, inset)| {
+                d.rounded_full()
+                    .child(div().absolute().inset_0().rounded_full().border_1().border_color(outer))
+                    .child(div().absolute().inset(px(inset)).rounded_full().border_1().border_color(inner))
+            })
             .children(snow)
             // a right click: the island's menu for what is under the pointer (`island_menu`; Shift+Right-click always opens the full
             // glass menu; the controls are told from the glass by their boxes, `empty.rs::right_controls`, which mirror the row below

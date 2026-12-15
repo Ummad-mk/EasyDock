@@ -588,10 +588,11 @@ impl Quick {
     }
 }
 
-/// The parts of the panel that can be hidden (Settings > Dock), by their names in the settings' list. The quick buttons are hidden
-/// one by one with [`Quick::key`], or all at once with "quick".
+/// The parts of the panel that can be hidden, by their names in the settings list.
+#[cfg(test)]
 pub const PARTS: [&str; 10] = ["wifi", "bluetooth", "network", "battery", "quick", "inuse", "media", "sound", "mic", "brightness"];
 
+#[cfg(test)]
 pub fn part_name(key: &str, w: Words) -> &'static str {
     (w.tr)(match key {
         // (the two that are names, the same in every language)
@@ -618,6 +619,7 @@ pub fn quick_buttons(hidden: &dyn Fn(&str) -> bool, s: &QuickState) -> Vec<Quick
 
 /// The settings' list of what is hidden with `key` hidden or shown again: each name once, the parts first and then the buttons,
 /// in their own order; a name this version does not know is kept at the end.
+#[cfg(test)]
 pub fn with_hidden(list: &[String], key: &str, hide: bool) -> Vec<String> {
     let order = |k: &str| PARTS.iter().position(|p| *p == k).or_else(|| Quick::ALL.iter().position(|q| q.key() == k).map(|i| PARTS.len() + i)).unwrap_or(usize::MAX);
     let mut out: Vec<String> = list.iter().filter(|k| k.as_str() != key).cloned().collect();

@@ -51,10 +51,9 @@ use rf_win::dock::startpins::{self, Loaded, PinFile, Plan};
 use super::backdrop::IslandGlass;
 use super::icons::{self, IconCache};
 use super::look::{Env, Palette};
-use super::search::{self, Entry, Files, Note, Selection};
+use super::search::{self, Entry, Selection};
 use crate::glass_watch::{self, PopupGlass};
 use crate::quick_search::{self, Item, Section, Target};
-use crate::search_pipe::{self, Reply};
 use crate::settings::Settings;
 use crate::t;
 use crate::theme::{self, Palette as ThemePalette};
@@ -78,10 +77,6 @@ const MENU_ROW: f32 = 34.0;
 #[cfg(test)]
 const PANEL_W: f32 = super::panel::START_SIZE.0;
 const PANEL_H: f32 = super::panel::START_SIZE.1;
-/// The main app is waited for this long (and asked every 1.5 s) after the user chose to start it.
-const MAIN_WAIT_TRIES: usize = 16;
-/// A file answer later than this is given up on: the rows are shown without files.
-const FILES_PATIENCE: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum How {
@@ -104,13 +99,6 @@ struct AppMenu {
 /// Whether a click or Enter does anything: the panel is shown, it is not on its way out (a choice was made: a double click or a held
 /// Enter must not choose twice) and no menu was dismissed a moment ago (the second click of a double click on a menu item must not
 /// fall through to what lies under the place the menu was).
-/// Whether the dock may start a window-less rustyfiles by itself now, `last` being when it last did.
-fn auto_start_due(last: Option<Instant>, now: Instant) -> bool {
-    last.is_none_or(|t| now.duration_since(t) >= AUTO_START_EVERY)
-}
-
-const AUTO_START_EVERY: Duration = Duration::from_secs(60);
-
 fn acts(shown: bool, closing: bool, now: Instant, quiet_until: Instant) -> bool {
     shown && !closing && now >= quiet_until
 }
@@ -233,18 +221,11 @@ pub struct StartView {
     generation: u64,
     local_for: u64,
     local: Vec<Item>,
-    files: Vec<Item>,
-    files_state: Files,
-    files_req: u64,
     entries: Vec<Entry>,
     selection: Selection,
     sel_ix: usize,
     pending: Option<How>,
     _search: Option<Task<()>>,
-    _files: Option<Task<()>>,
-    _starter: Option<Task<()>>,
-    /// When the dock last started a window-less rustyfiles by itself for the file search (see [`auto_start_due`]).
-    auto_started: Option<Instant>,
 
     icons: IconCache,
     icon_scale: f32,
@@ -462,17 +443,11 @@ impl StartView {
             generation: 0,
             local_for: 0,
             local: Vec::new(),
-            files: Vec::new(),
-            files_state: Files::Idle,
-            files_req: 0,
             entries: Vec::new(),
             selection: Selection::First,
             sel_ix: 0,
             pending: None,
             _search: None,
-            _files: None,
-            _starter: None,
-            auto_started: None,
             icons: IconCache::default(),
             icon_scale: 0.0,
             _subs: subs,
@@ -526,9 +501,8 @@ impl StartView {
         self.closing = false;
         self.anim = None;
         super::panel::set_typed(&self.query, cx);
-        if search::wants_files(&self.query) {
+        if search::has_query(&self.query) {
             self.run_local(cx);
-            self.request_files(cx);
         }
         self.focus_field(window, cx);
         cx.notify();
@@ -585,11 +559,8 @@ impl StartView {
         self.closing = true;
         self.anim = Some((Instant::now(), false));
         self._search = None;
-        self._files = None;
-        self._starter = None;
         self._grace = None;
         self.pending = None;
-        self.files_req = 0;
         self.app_menu = None;
         self.folder = None;
         self.sys_menu = false;
@@ -632,8 +603,6 @@ impl StartView {
         self.query.clear();
         self.generation += 1;
         self.local.clear();
-        self.files.clear();
-        self.files_state = Files::Idle;
         self.entries.clear();
         self.selection = Selection::First;
         self.sel_ix = 0;
@@ -750,19 +719,15 @@ impl StartView {
         self.sel_ix = 0;
         self.pending = None;
         self.app_menu = None;
-        if !search::wants_files(&q) {
+        if !search::has_query(&q) {
             self._search = None;
-            self._files = None;
             self.local.clear();
-            self.files.clear();
-            self.files_state = Files::Idle;
             self.entries.clear();
             cx.notify();
             return;
         }
         self.reveal_results = true;
         self.run_local(cx);
-        self.request_files(cx);
         cx.notify();
     }
 
@@ -789,78 +754,11 @@ impl StartView {
         }));
     }
 
-    /// Asks the running rustyfiles for files; its answer comes to `on_files_reply`. No answer to the pipe write means no rustyfiles.
-    fn request_files(&mut self, cx: &mut Context<Self>) {
-        let id = search_pipe::next_id();
-        self.files_req = id;
-        // (the rows of the previous query's files stay until this query's answer replaces them: files that vanish at every
-        // keystroke and come back a moment later make the list jump under the user's hand)
-        if self.files_state != Files::Starting {
-            self.files_state = Files::Pending;
-        }
-        let req = search_pipe::Request { id, query: self.query.clone() };
-        let ask = cx.background_spawn(async move { search_pipe::ask(&req) });
-        self._files = Some(cx.spawn(async move |this, cx| {
-            let sent = ask.await;
-            let waiting = this.update(cx, |me, cx| {
-                if me.files_req != id {
-                    return false;
-                }
-                if sent {
-                    me.files_state = Files::Pending;
-                    return true;
-                }
-                // nobody is listening: no rustyfiles is running (unless one is already on its way). The files need its index, so one is
-                // started without a window, as if the user had chosen the row that offers it: typing in Start is asking for them. (A user
-                // with "run in the background" off saw no files at all and did not notice the row.) Not more than once a minute, so a
-                // rustyfiles that cannot start is not started again at every keystroke; then the row stays the way.
-                if me.files_state != Files::Starting {
-                    let now = Instant::now();
-                    if auto_start_due(me.auto_started, now) {
-                        me.auto_started = Some(now);
-                        me.start_main(cx);
-                        return false;
-                    }
-                    me.files_state = Files::NoMain;
-                }
-                me.rebuild_entries();
-                cx.notify();
-                me.run_pending(cx);
-                false
-            });
-            if !matches!(waiting, Ok(true)) {
-                return;
-            }
-            cx.background_executor().timer(FILES_PATIENCE).await;
-            let _ = this.update(cx, |me, cx| {
-                if me.files_req == id && me.files_state == Files::Pending {
-                    me.files_state = Files::Silent;
-                    me.rebuild_entries();
-                    cx.notify();
-                    me.run_pending(cx);
-                }
-            });
-        }));
-    }
-
-    /// The main app answered.
-    pub fn files_arrived(&mut self, reply: Reply, cx: &mut Context<Self>) {
-        if reply.id != self.files_req || !self.shown {
-            return;
-        }
-        self.files = reply.hits.iter().map(search::item_of).collect();
-        self.files_state = Files::Done(reply.index);
-        self.rebuild_entries();
-        cx.notify();
-        self.run_pending(cx);
-    }
-
     fn rebuild_entries(&mut self) {
-        self.entries = search::entries(&self.query, &self.local, &self.files, self.files_state);
+        self.entries = search::entries(&self.query, &self.local);
         self.sel_ix = self.selection.index(&self.entries);
     }
 
-    /// An Enter that had to wait for the files (or the local rows) goes ahead when it no longer has to.
     fn run_pending(&mut self, cx: &mut Context<Self>) {
         if self.pending.is_some() && !self.must_wait() {
             let how = self.pending.take().unwrap_or(How::Open);
@@ -869,7 +767,7 @@ impl StartView {
     }
 
     fn must_wait(&self) -> bool {
-        self.local_for != self.generation || search::enter_must_wait(&self.selection, &self.entries, self.files_state, self.best_is_file)
+        self.local_for != self.generation
     }
 
     fn move_selection(&mut self, up: bool) {
@@ -969,15 +867,14 @@ impl StartView {
             return;
         }
         Self::let_it_come_forward();
-        super::actions::run_rustyfiles(super::actions::show_in_folder_args(&path));
+        super::actions::open_in_explorer(&path, true);
         self.finish(cx);
     }
 
     fn open_in_shell(path: PathBuf) {
         Self::let_it_come_forward();
         std::thread::spawn(move || {
-            // (the path is not logged: it can be a document from the user's recent files)
-            if rf_win::sta::call(Duration::from_secs(15), move || rf_win::openrules::open(&path)).and_then(Result::ok).is_none() {
+            if rf_win::sta::call(Duration::from_secs(15), move || rf_win::shell::open(&path)).and_then(Result::ok).is_none() {
                 log::warn!("start: a file or folder could not be opened");
             }
         });
@@ -1040,7 +937,7 @@ impl StartView {
             }
             Act::Files => {
                 Self::let_it_come_forward();
-                super::actions::run_rustyfiles(Vec::new());
+                super::actions::open_in_explorer(std::path::Path::new("shell:MyComputerFolder"), false);
                 self.finish(cx);
             }
             // (the power menu takes this menu's place; the panel stays)
@@ -1169,29 +1066,22 @@ impl StartView {
             return;
         }
         let Some(entry) = self.entries.get(self.sel_ix).cloned() else { return };
-        match entry {
-            Entry::StartMain => self.start_main(cx),
-            Entry::Item(item) => {
-                let engine = cx.global::<Settings>().web_search;
-                match (&item.target, how) {
-                    (Target::App { id, name }, how) => {
-                        // (the app's use is counted where it is started; the choice for these letters is kept here)
-                        if matches!(how, How::Open) {
-                            quick_search::remember_pick(&self.query, &item.target);
-                        }
-                        self.activate_app(AppEntry { id: id.clone(), name: name.clone() }, how, cx);
-                        return;
+        let Entry::Item(item) = entry;
+        {
+            let engine = cx.global::<Settings>().web_search;
+            match (&item.target, how) {
+                (Target::App { id, name }, how) => {
+                    if matches!(how, How::Open) {
+                        quick_search::remember_pick(&self.query, &item.target);
                     }
-                    (Target::Path { path, .. }, How::ShowInFolder) => self.show_app_location(path.clone(), cx),
-                    (Target::Path { path, dir: true }, How::Open) => {
-                        Self::let_it_come_forward();
-                        super::actions::run_rustyfiles(vec![path.display().to_string()]);
-                        self.finish(cx);
-                    }
-                    (Target::Path { path, dir: false }, How::Open) => {
-                        Self::open_in_shell(path.clone());
-                        self.finish(cx);
-                    }
+                    self.activate_app(AppEntry { id: id.clone(), name: name.clone() }, how, cx);
+                    return;
+                }
+                (Target::Path { path, .. }, How::ShowInFolder) => self.show_app_location(path.clone(), cx),
+                (Target::Path { path, .. }, How::Open) => {
+                    Self::open_in_shell(path.clone());
+                    self.finish(cx);
+                }
                     (Target::Url { url }, _) => {
                         Self::open_in_shell(PathBuf::from(url));
                         self.finish(cx);
@@ -1219,7 +1109,6 @@ impl StartView {
                     }
                 }
                 quick_search::remember_for(&self.query, &item);
-            }
         }
     }
 
@@ -1240,39 +1129,6 @@ impl StartView {
                 .detach();
             }
         }
-    }
-
-    /// The row "start rustyfiles in the background" was chosen: start it and ask again when it answers on its pipe.
-    fn start_main(&mut self, cx: &mut Context<Self>) {
-        if !self.live() {
-            return;
-        }
-        super::actions::start_main_in_background();
-        self.files_state = Files::Starting;
-        self.rebuild_entries();
-        self._starter = Some(cx.spawn(async move |this, cx| {
-            for _ in 0..MAIN_WAIT_TRIES {
-                cx.background_executor().timer(Duration::from_millis(1500)).await;
-                let up = cx.background_executor().spawn(async { search_pipe::main_is_running() }).await;
-                if up {
-                    let _ = this.update(cx, |me, cx| {
-                        if me.shown && !me.query.trim().is_empty() {
-                            me.request_files(cx);
-                            cx.notify();
-                        }
-                    });
-                    return;
-                }
-            }
-            let _ = this.update(cx, |me, cx| {
-                if me.files_state == Files::Starting {
-                    me.files_state = Files::NoMain;
-                    me.rebuild_entries();
-                    cx.notify();
-                }
-            });
-        }));
-        cx.notify();
     }
 
     // ------------------------------------------------------------------ the power menu
@@ -1641,14 +1497,6 @@ impl StartView {
     }
 }
 
-/// The answer of the main app, from the dock's pipe (called by the host's message loop).
-pub fn on_files_reply(line: &str, cx: &mut App) {
-    let Some(reply) = search_pipe::decode_reply(line) else { return };
-    if let Some(view) = super::panel::view(cx) {
-        view.update(cx, |v, cx| v.files_arrived(reply, cx));
-    }
-}
-
 // ---------------------------------------------------------------------- drawing
 
 impl Render for StartView {
@@ -1785,10 +1633,8 @@ impl StartView {
         let mut last: Option<Section> = None;
         let (mut child, mut selected_child) = (0usize, 0usize);
         for (ix, entry) in entries.iter().enumerate() {
-            let section = match entry {
-                Entry::Item(i) => i.section,
-                Entry::StartMain => Section::Files,
-            };
+            let Entry::Item(item) = entry;
+            let section = item.section;
             if last != Some(section) {
                 last = Some(section);
                 list = list.child(div().px(px(10.)).pt(px(10.)).pb(px(4.)).text_xs().text_color(tertiary).child(quick_search::section_title(section)));
@@ -1799,27 +1645,20 @@ impl StartView {
             }
             child += 1;
             let sel = ix == self.sel_ix;
-            let (title, detail, icon): (SharedString, String, AnyElement) = match entry {
-                Entry::StartMain => (
-                    t!("Dosyaları aramak için rustyfiles'ı arka planda başlat").into(),
-                    t!("Dosya dizini ana uygulamada tutulur; 10 dakika aranmazsa kendiliğinden kapanır").to_string(),
-                    Icon::new(L::HardDrive).size(px(20.)).text_color(secondary).into_any_element(),
-                ),
-                Entry::Item(item) => {
-                    let title: SharedString = match &item.target {
-                        Target::Web { query } => format!("\u{201c}{query}\u{201d} {}", t!("için webde ara")).into(),
-                        _ => item.title.clone().into(),
-                    };
-                    let icon = match &item.target {
-                        Target::App { id, name } => self.app_picture(&AppEntry { id: id.clone(), name: name.clone() }, 28.0, pal, cx),
-                        Target::Path { path, .. } => self.picture(format!("file:{}", path.to_string_lossy().to_lowercase()), IconSource::File(path.clone()), &item.title, 28.0, pal, cx),
-                        Target::Url { .. } => Icon::new(L::Globe).size(px(20.)).text_color(secondary).into_any_element(),
-                        Target::Web { .. } => Icon::new(L::Search).size(px(20.)).text_color(secondary).into_any_element(),
-                        Target::Setting { .. } => Icon::new(L::Settings).size(px(20.)).text_color(secondary).into_any_element(),
-                        Target::Calc { .. } => Icon::new(L::Copy).size(px(20.)).text_color(secondary).into_any_element(),
-                    };
-                    (title, item.detail.clone(), icon)
-                }
+            let (title, detail, icon): (SharedString, String, AnyElement) = {
+                let title: SharedString = match &item.target {
+                    Target::Web { query } => format!("\u{201c}{query}\u{201d} {}", t!("için webde ara")).into(),
+                    _ => item.title.clone().into(),
+                };
+                let icon = match &item.target {
+                    Target::App { id, name } => self.app_picture(&AppEntry { id: id.clone(), name: name.clone() }, 28.0, pal, cx),
+                    Target::Path { path, .. } => self.picture(format!("file:{}", path.to_string_lossy().to_lowercase()), IconSource::File(path.clone()), &item.title, 28.0, pal, cx),
+                    Target::Url { .. } => Icon::new(L::Globe).size(px(20.)).text_color(secondary).into_any_element(),
+                    Target::Web { .. } => Icon::new(L::Search).size(px(20.)).text_color(secondary).into_any_element(),
+                    Target::Setting { .. } => Icon::new(L::Settings).size(px(20.)).text_color(secondary).into_any_element(),
+                    Target::Calc { .. } => Icon::new(L::Copy).size(px(20.)).text_color(secondary).into_any_element(),
+                };
+                (title, item.detail.clone(), icon)
             };
             let app_for_menu = match entry {
                 Entry::Item(Item { target: Target::App { id, name }, .. }) => Some(AppEntry { id: id.clone(), name: name.clone() }),
@@ -1884,11 +1723,7 @@ impl StartView {
         }
         // Ctrl+Enter does something for a file or folder, and for an app that has a program to show; for the rest it is not offered
         let can_show = matches!(self.entries.get(self.sel_ix), Some(Entry::Item(Item { target: Target::Path { .. } | Target::App { .. }, .. })));
-        let note = search::note(self.files_state).map(|n| match n {
-            Note::IndexBuilding => t!("Dosya dizini hazırlanıyor: bazı dosyalar henüz çıkmayabilir"),
-            Note::IndexOff => t!("Dosya araması kapalı: Ayarlar'da ad dizinini açın"),
-            Note::MainStarting => t!("Ana uygulama başlatılıyor: dosyalar birazdan gelir"),
-        });
+        let note: Option<&'static str> = None;
         // the selected result's details beside the list (`start_pane.rs`); nothing beside an empty list
         let pane = (!entries.is_empty()).then(|| self.render_pane(pal, theme, cx));
         let has_pane = pane.is_some();
@@ -2180,19 +2015,9 @@ fn power_icon(a: PowerAction) -> L {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: gpui's own `test` attribute would come with it)
-    use super::{AppMenu, AppMenuItem, AUTO_START_EVERY, CELL_W, FieldAt, PAD, PANEL_H, PANEL_W, PowerAction, QUIET, acts, auto_start_due, pins_path, placeholder_for, power_icon, power_label, startpins};
+    use super::{AppMenu, AppMenuItem, CELL_W, FieldAt, PAD, PANEL_H, PANEL_W, PowerAction, QUIET, acts, pins_path, placeholder_for, power_icon, power_label, startpins};
     use crate::t;
     use std::time::{Duration, Instant};
-
-    /// Typing in Start with no rustyfiles running starts one without a window for the files, at once the first time and then not
-    /// more than once a minute (one that cannot start is not started again at every keystroke).
-    #[test]
-    fn the_dock_starts_rustyfiles_for_the_files_at_once_and_then_at_most_once_a_minute() {
-        let now = Instant::now();
-        assert!(auto_start_due(None, now));
-        assert!(!auto_start_due(Some(now), now + Duration::from_secs(5)));
-        assert!(auto_start_due(Some(now), now + AUTO_START_EVERY));
-    }
 
     fn menu(location: Option<&str>) -> AppMenu {
         AppMenu { app: rf_win::apps::App { name: "Paint".into(), id: "p!App".into() }, at: gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)), location: location.map(Into::into), in_folder: false }

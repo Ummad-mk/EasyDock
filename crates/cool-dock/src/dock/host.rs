@@ -373,6 +373,17 @@ struct Dock {
     top_started_ms: u64,
     top_settle_ms: u32,
     top_anim_gen: u32,
+    /// Whether any visible app window is currently maximized on this monitor (Adaptive Top Pill mode).
+    top_has_max: bool,
+    /// Smooth 0.0 (Clock Pill) -> 1.0 (Slim Edge Strip) idle morph state for the Top-Center Pill.
+    top_compact: f32,
+    top_compact_vel: f32,
+    top_compact_from: f32,
+    top_compact_to: f32,
+    top_compact_started_ms: u64,
+    top_compact_settle_ms: u32,
+    top_compact_gen: u32,
+    top_last_max_check_ms: u64,
 }
 
 impl Dock {
@@ -460,7 +471,7 @@ impl Host {
         let size = fitted_factor(self.prefs.size, &mon, self.prefs.position);
         let side_size = fitted_side_factor(&self.prefs, &mon);
         if self.prefs.split_mode() {
-            Some(geo_for_split(&mon, dock.widths, size, side_size, &self.prefs, dock.edge_anim, dock.top_anim))
+            Some(geo_for_split(&mon, dock.widths, size, side_size, &self.prefs, dock.edge_anim, dock.top_anim, dock.top_compact))
         } else {
             Some(geo_for(&mon, area, dock.widths, size, side_size, self.prefs.side_tall, self.prefs.apps_left, self.prefs.position))
         }
@@ -549,7 +560,31 @@ fn split_left_section_width(search: crate::settings::DockSearch) -> f32 {
     super::plan::SIDE_PAD + super::plan::LOGO + search_part + super::plan::SIDE_PAD
 }
 
-fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, prefs: &Prefs, edge_anim: f32, top_anim: f32) -> Geo {
+const EDGE_STRIP_IDLE_W: f32 = 124.0;
+const EDGE_STRIP_IDLE_H: f32 = 7.0;
+
+fn split_compact_target(style: crate::settings::TopPillIdleStyle, has_max: bool) -> f32 {
+    match style {
+        crate::settings::TopPillIdleStyle::Adaptive => {
+            if has_max {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        crate::settings::TopPillIdleStyle::ClockPill => 0.0,
+        crate::settings::TopPillIdleStyle::EdgeStrip => 1.0,
+    }
+}
+
+fn split_top_idle_dims(tp: crate::settings::TopPillSettings, top_compact: f32) -> (f32, f32) {
+    let c = top_compact.clamp(0.0, 1.0);
+    let w = tp.idle_width + (EDGE_STRIP_IDLE_W - tp.idle_width) * c;
+    let h = tp.idle_height + (EDGE_STRIP_IDLE_H - tp.idle_height) * c;
+    (w, h)
+}
+
+fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, prefs: &Prefs, edge_anim: f32, top_anim: f32, top_compact: f32) -> Geo {
     let scale = mon.scale();
     let unit = rf_win::dock::size::unit(scale, size);
     let side_unit = rf_win::dock::size::unit(scale, side_size);
@@ -573,10 +608,17 @@ fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, p
     let left_w = split_left_section_width(prefs.search);
     let expanded_w = left_w + layout::TOP_PILL_DIVIDER + widths.right.max(120.0);
     let top_anim = top_anim.clamp(0.0, 1.0);
-    let top_rect = layout::top_pill_unified_rect(mon.rect, tp.idle_width, tp.idle_height, expanded_w, layout::SIDE_HEIGHT, top_anim, side_unit);
+    let top_compact = top_compact.clamp(0.0, 1.0);
+    let (idle_w, idle_h) = split_top_idle_dims(tp, top_compact);
+    let top_rect = layout::top_pill_unified_rect(mon.rect, idle_w, idle_h, expanded_w, layout::SIDE_HEIGHT, top_anim, side_unit);
     let top_pl = if top_anim > 0.0 {
         // Keep a stable expanded swapchain window during the glide so only glass shape and hit region move at 120fps.
-        let full_rect = layout::top_pill_unified_rect(mon.rect, tp.idle_width, tp.idle_height, expanded_w, layout::SIDE_HEIGHT, 1.0, side_unit);
+        let full_rect = layout::top_pill_unified_rect(mon.rect, idle_w, idle_h, expanded_w, layout::SIDE_HEIGHT, 1.0, side_unit);
+        let full_pl = layout::top_pill_placement(full_rect, mon.rect, side_unit, shadow);
+        layout::Placement { window: full_pl.window, glass: top_rect }
+    } else if top_compact > 0.0 && top_compact < 1.0 {
+        // While morphing between Clock Pill and Edge Strip at rest, hold the larger idle swapchain bounds so glass never clips.
+        let full_rect = layout::top_pill_idle_rect(mon.rect, tp.idle_width.max(EDGE_STRIP_IDLE_W), tp.idle_height.max(EDGE_STRIP_IDLE_H), side_unit);
         let full_pl = layout::top_pill_placement(full_rect, mon.rect, side_unit, shadow);
         layout::Placement { window: full_pl.window, glass: top_rect }
     } else {
@@ -681,7 +723,7 @@ fn apply_split_frame(mon: MonId, target_kind: Kind, cx: &mut App) {
     }
 }
 
-const SPLIT_SPRING_MS: f32 = 320.0;
+const SPLIT_SPRING_MS: f32 = 340.0;
 const SPLIT_SETTLE_EPS: f32 = 0.0008;
 
 fn split_spring_state(from: f32, to: f32, vel: f32, started_ms: u64, settle_ms: u32, now_ms: u64) -> (f32, f32, bool) {
@@ -700,14 +742,6 @@ pub fn edge_panel_moving(mon: MonId, cx: &App) -> bool {
         .filter(|h| h.prefs.split_mode())
         .and_then(|h| h.dock(mon))
         .is_some_and(|d| !split_spring_state(d.edge_from, d.edge_to, d.edge_vel, d.edge_started_ms, d.edge_settle_ms, now).2)
-}
-
-pub fn top_pill_moving(mon: MonId, cx: &App) -> bool {
-    let now = backdrop::now_ms();
-    cx.try_global::<Host>()
-        .filter(|h| h.prefs.split_mode())
-        .and_then(|h| h.dock(mon))
-        .is_some_and(|d| !split_spring_state(d.top_from, d.top_to, d.top_vel, d.top_started_ms, d.top_settle_ms, now).2)
 }
 
 fn animate_split_spring(mon: MonId, target_kind: Kind, open: bool, cx: &mut App) {
@@ -822,6 +856,85 @@ pub fn top_pill_anim(mon: MonId, cx: &App) -> Option<(bool, f32)> {
     }
     let d = h.dock(mon)?;
     Some((d.top_pill_open, d.top_anim))
+}
+
+pub fn top_pill_compact(mon: MonId, cx: &App) -> f32 {
+    cx.try_global::<Host>().and_then(|h| h.dock(mon)).map_or(0.0, |d| d.top_compact)
+}
+
+fn animate_top_compact(mon: MonId, to: f32, cx: &mut App) {
+    let to = to.clamp(0.0, 1.0);
+    let animations_on = crate::settings::animations();
+    let now = backdrop::now_ms();
+    let Some(host) = host_mut(cx) else { return };
+    let Some(dock) = host.dock_mut(mon) else { return };
+    dock.top_compact_gen = dock.top_compact_gen.wrapping_add(1);
+    let anim_gen = dock.top_compact_gen;
+    let (cur_x, cur_v, _) = split_spring_state(
+        dock.top_compact_from,
+        dock.top_compact_to,
+        dock.top_compact_vel,
+        dock.top_compact_started_ms,
+        dock.top_compact_settle_ms,
+        now,
+    );
+    if !animations_on || (cur_x - to).abs() < 0.002 && cur_v.abs() < 0.0005 {
+        dock.top_compact = to;
+        dock.top_compact_from = to;
+        dock.top_compact_to = to;
+        dock.top_compact_vel = 0.0;
+        dock.top_compact_settle_ms = 0;
+        dock.top_compact_started_ms = now;
+        request_layout(cx);
+        return;
+    }
+    let grow_bounds = to < cur_x && (cur_x >= 0.999 || cur_x <= 0.001);
+    let spring = rf_win::dock::spring::Spring::smooth(SPLIT_SPRING_MS);
+    dock.top_compact_from = cur_x;
+    dock.top_compact_to = to;
+    dock.top_compact_vel = cur_v;
+    dock.top_compact_started_ms = now;
+    dock.top_compact_settle_ms = spring.settle_ms(cur_x - to, cur_v, SPLIT_SETTLE_EPS).ceil().min(2000.0) as u32;
+    if to < 1.0 && dock.top_compact >= 1.0 {
+        dock.top_compact = 0.998;
+    } else if to > 0.0 && dock.top_compact <= 0.0 {
+        dock.top_compact = 0.002;
+    }
+    if grow_bounds {
+        request_layout(cx);
+    }
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_millis(6)).await;
+            let keep_going = cx.update(|cx| {
+                let t = backdrop::now_ms();
+                let Some(host) = host_mut(cx) else { return false };
+                let Some(d) = host.dock_mut(mon) else { return false };
+                if d.top_compact_gen != anim_gen {
+                    return false;
+                }
+                let (x, _, settled) = split_spring_state(
+                    d.top_compact_from,
+                    d.top_compact_to,
+                    d.top_compact_vel,
+                    d.top_compact_started_ms,
+                    d.top_compact_settle_ms,
+                    t,
+                );
+                d.top_compact = if settled { d.top_compact_to } else { x };
+                if settled {
+                    request_layout(cx);
+                } else {
+                    apply_split_frame(mon, Kind::Right, cx);
+                }
+                !settled
+            });
+            if !keep_going {
+                break;
+            }
+        }
+    })
+    .detach();
 }
 
 pub fn split_top_left_width(_mon: MonId, cx: &App) -> f32 {
@@ -1926,6 +2039,8 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
     let id = MonId(host.next_id);
     let lines = rf_win::dock::clock::system_lines(super::right::clock_seconds_on(cx));
     let widths = Widths { left: plan::left_width_secondary(Search::Field), middle: plan::middle_width_at_rest(2, 0), right: plan::right_width_secondary(plan::clock_width(&lines), true) };
+    let top_has_max = rf_win::dock::zoomwatch::maximized_on(d.info.handle);
+    let top_compact = split_compact_target(host.prefs.top_pill.idle_style, top_has_max);
     let mut dock = Dock {
         id,
         name: Some(d.name.clone()),
@@ -1967,6 +2082,15 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         top_started_ms: 0,
         top_settle_ms: 0,
         top_anim_gen: 0,
+        top_has_max,
+        top_compact,
+        top_compact_vel: 0.0,
+        top_compact_from: top_compact,
+        top_compact_to: top_compact,
+        top_compact_started_ms: 0,
+        top_compact_settle_ms: 0,
+        top_compact_gen: 0,
+        top_last_max_check_ms: backdrop::now_ms(),
     };
     dock.content = host.content_of(&dock);
     // (the islands are as wide as their content says: the search as a button on a narrow monitor, no bell when it has gone)
@@ -2413,20 +2537,41 @@ fn split_hover_step(cx: &mut App) -> bool {
     let tp = host.prefs.top_pill;
     let open_delay = Duration::from_millis(u64::from(ep.hover_open_ms));
     let close_delay = Duration::from_millis(u64::from(ep.hover_close_ms));
-    let top_open_delay = Duration::from_millis(45);
-    let top_close_delay = Duration::from_millis(340);
+    let top_open_delay = Duration::from_millis(55);
+    let top_close_delay = Duration::from_millis(320);
     let side_left = ep.side == crate::settings::EdgePanelSide::Left;
+    let now_ms = backdrop::now_ms();
 
-    let snapshots: Vec<(MonId, Rect, Option<Geo>)> = host.docks.iter().map(|d| (d.id, d.monitor.rect, d.geo)).collect();
+    let snapshots: Vec<(MonId, isize, Rect, Option<Geo>)> = host.docks.iter().map(|d| (d.id, d.monitor.handle, d.monitor.rect, d.geo)).collect();
     let now = Instant::now();
     let mut edge_vis: Vec<(MonId, bool)> = Vec::new();
     let mut top_vis: Vec<(MonId, bool)> = Vec::new();
+    let mut compact_vis: Vec<(MonId, f32)> = Vec::new();
 
     let Some(h) = host_mut(cx) else { return false };
-    for (id, mon_rect, geo) in snapshots {
+    for (id, mon_handle, mon_rect, geo) in snapshots {
         let Some(d) = h.docks.iter_mut().find(|d| d.id == id) else { continue };
         let Some(geo) = geo else { continue };
         let is_active = id == active;
+
+        if tp.idle_style == crate::settings::TopPillIdleStyle::Adaptive
+            && now_ms.saturating_sub(d.top_last_max_check_ms) >= 220
+        {
+            d.top_last_max_check_ms = now_ms;
+            let has_max = rf_win::dock::zoomwatch::maximized_on(mon_handle);
+            if has_max != d.top_has_max {
+                d.top_has_max = has_max;
+                let wanted = split_compact_target(tp.idle_style, has_max);
+                if (d.top_compact_to - wanted).abs() > 0.01 {
+                    compact_vis.push((id, wanted));
+                }
+            }
+        } else if tp.idle_style != crate::settings::TopPillIdleStyle::Adaptive {
+            let wanted = split_compact_target(tp.idle_style, d.top_has_max);
+            if (d.top_compact_to - wanted).abs() > 0.01 {
+                compact_vis.push((id, wanted));
+            }
+        }
 
         // 1. Edge Panel (Kind::Middle): when closed, test against the stable Edge Handle rect so a closing glide cannot re-trigger itself.
         let handle_g = layout::edge_handle_rect(mon_rect, side_left, ep.handle_width, ep.handle_height, ep.handle_offset_y, geo.scale);
@@ -2462,16 +2607,17 @@ fn split_hover_step(cx: &mut App) -> bool {
             }
         }
 
-        // 2. Unified Top-Center Pill (Kind::Right): test against the compact idle pill while closed, and expanded pill while open.
+        // 2. Unified Top-Center Pill (Kind::Right): test against the adaptive compact idle rect while closed, and expanded pill while open.
+        let (idle_w, idle_h) = split_top_idle_dims(tp, d.top_compact);
         let rg = if d.top_pill_open {
             geo.glass(Kind::Right)
         } else {
-            layout::top_pill_idle_rect(mon_rect, tp.idle_width, tp.idle_height, geo.side_unit)
+            layout::top_pill_idle_rect(mon_rect, idle_w, idle_h, geo.side_unit)
         };
-        let top_min_x = rg.left - if d.top_pill_open { 14 } else { 8 };
-        let top_max_x = rg.right + if d.top_pill_open { 14 } else { 8 };
+        let top_min_x = rg.left - if d.top_pill_open { 14 } else { 10 };
+        let top_max_x = rg.right + if d.top_pill_open { 14 } else { 10 };
         let top_min_y = mon_rect.top;
-        let top_max_y = rg.bottom + if d.top_pill_open { 16 } else { 8 };
+        let top_max_y = if d.top_pill_open { rg.bottom + 16 } else { (rg.bottom + 9).max(mon_rect.top + 15) };
         let top_hot = cx_px >= top_min_x && cx_px <= top_max_x && cy_px >= top_min_y && cy_px <= top_max_y;
         let top_kept = top_busy && is_active;
         if !d.top_pill_open {
@@ -2503,6 +2649,9 @@ fn split_hover_step(cx: &mut App) -> bool {
     }
     for (id, open) in top_vis {
         animate_top_pill(id, open, cx);
+    }
+    for (id, target) in compact_vis {
+        animate_top_compact(id, target, cx);
     }
     true
 }
@@ -2785,6 +2934,21 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     }
     if ch.theme_fx {
         apply_theme_effects(cx);
+    }
+    let compact_updates: Vec<(MonId, f32)> = cx
+        .try_global::<Host>()
+        .map(|h| {
+            h.docks
+                .iter()
+                .filter_map(|d| {
+                    let wanted = split_compact_target(new.top_pill.idle_style, d.top_has_max);
+                    ((d.top_compact_to - wanted).abs() > 0.01).then_some((d.id, wanted))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for (id, wanted) in compact_updates {
+        animate_top_compact(id, wanted, cx);
     }
     if ch.city
         && let Some(left) = left
@@ -3079,8 +3243,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
 
     let lines = rf_win::dock::clock::system_lines(super::right::clock_seconds_on(cx));
     let widths = Widths { left: plan::left_width(None), middle: plan::middle_width_at_rest(2, 0), right: plan::right_width(&lines) };
+    let initial_has_max = rf_win::dock::zoomwatch::maximized_on(monitor.handle);
+    let initial_compact = split_compact_target(prefs.top_pill.idle_style, initial_has_max);
     let geo = if prefs.split_mode() {
-        geo_for_split(&monitor, widths, size, side_size, &prefs, 0.0, 0.0)
+        geo_for_split(&monitor, widths, size, side_size, &prefs, 0.0, 0.0, initial_compact)
     } else {
         geo_for(&monitor, area, widths, size, side_size, prefs.side_tall, prefs.apps_left, prefs.position)
     };
@@ -3126,6 +3292,15 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         top_started_ms: 0,
         top_settle_ms: 0,
         top_anim_gen: 0,
+        top_has_max: initial_has_max,
+        top_compact: initial_compact,
+        top_compact_vel: 0.0,
+        top_compact_from: initial_compact,
+        top_compact_to: initial_compact,
+        top_compact_started_ms: 0,
+        top_compact_settle_ms: 0,
+        top_compact_gen: 0,
+        top_last_max_check_ms: backdrop::now_ms(),
     };
     let (city, locate) = (prefs.city.clone(), prefs.location);
     if !make_islands(&mut home, &geo, scale, &lines, &city, locate, cx) {
@@ -3263,15 +3438,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     })
     .detach();
 
-    // messages from the main rustyfiles (and from a second `--dock`): stop, reload
+    // IPC messages from other EasyDock instances or EasyDockHub (stop, reload, restart).
     if let Some(mut messages) = messages {
         cx.spawn(async move |cx| {
             while let Some(line) = messages.next().await {
-                // the main app's answer to a file search (see search_pipe)
-                if crate::search_pipe::is_reply(&line) {
-                    cx.update(|cx| super::start::on_files_reply(&line, cx));
-                    continue;
-                }
                 match control::parse_command(&line) {
                     Command::Restart => {
                         // The guard counts a host that ends within its first 3 s as a crash, even for a restart (`FAST_CRASH_MS`):
@@ -3433,7 +3603,7 @@ mod tests {
     }
 
     fn prefs(reserve: bool, city: &str) -> Prefs {
-        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, radius: 24, layout_mode: Default::default(), edge_panel: Default::default(), top_pill: Default::default() }
+        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, theme: Default::default(), opaque: false, opacity_pct: 38, radius: 24, layout_mode: Default::default(), edge_panel: Default::default(), top_pill: Default::default() }
     }
 
     #[test]
@@ -3494,8 +3664,8 @@ mod tests {
     fn the_switch_for_the_position_changes_the_weather_source_like_the_city_does() {
         let base = prefs(true, "Ankara");
         let located = Prefs { location: true, ..base.clone() };
-        assert_eq!(changes(&base, &located), Changes { reserve: false, city: true, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false });
-        assert_eq!(changes(&located, &located), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false });
+        assert_eq!(changes(&base, &located), Changes { reserve: false, city: true, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, theme_fx: false });
+        assert_eq!(changes(&located, &located), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, theme_fx: false });
         // off by default, and the settings carry it through
         assert!(!Prefs::of(&Settings::default()).location);
         assert!(Prefs::of(&Settings { dock_weather_location: true, ..Default::default() }).location);
@@ -3504,12 +3674,12 @@ mod tests {
     #[test]
     fn only_what_changed_is_applied() {
         let base = prefs(true, "Ankara");
-        assert_eq!(changes(&base, &base), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false });
-        assert_eq!(changes(&base, &prefs(false, "Ankara")), Changes { reserve: true, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false });
-        assert_eq!(changes(&base, &prefs(true, "İzmir")), Changes { reserve: false, city: true, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false });
-        assert_eq!(changes(&base, &prefs(false, "")), Changes { reserve: true, city: true, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false });
+        assert_eq!(changes(&base, &base), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, theme_fx: false });
+        assert_eq!(changes(&base, &prefs(false, "Ankara")), Changes { reserve: true, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, theme_fx: false });
+        assert_eq!(changes(&base, &prefs(true, "İzmir")), Changes { reserve: false, city: true, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, theme_fx: false });
+        assert_eq!(changes(&base, &prefs(false, "")), Changes { reserve: true, city: true, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, theme_fx: false });
         let bigger = Prefs { size: crate::dock::size_pref::DockSizePref::from_permille(1200), ..base.clone() };
-        assert_eq!(changes(&base, &bigger), Changes { reserve: false, city: false, size: true, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false });
+        assert_eq!(changes(&base, &bigger), Changes { reserve: false, city: false, size: true, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, theme_fx: false });
     }
 
     /// What a window has before the first layout is the layout's own margins, times the dock's size factor.
@@ -3540,21 +3710,21 @@ mod tests {
     fn the_switch_and_the_apps_rule_are_changes_the_running_dock_acts_on() {
         let base = prefs(true, "Ankara");
         let off = Prefs { all_monitors: false, ..base.clone() };
-        assert_eq!(changes(&base, &off), Changes { reserve: false, city: false, size: false, monitors: true, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false });
+        assert_eq!(changes(&base, &off), Changes { reserve: false, city: false, size: false, monitors: true, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, theme_fx: false });
         let by_window = Prefs { apps_where: crate::settings::DockAppsWhere::Window, ..base.clone() };
-        assert_eq!(changes(&base, &by_window), Changes { reserve: false, city: false, size: false, monitors: false, apps: true, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false });
-        assert_eq!(changes(&base, &base), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false });
+        assert_eq!(changes(&base, &by_window), Changes { reserve: false, city: false, size: false, monitors: false, apps: true, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, theme_fx: false });
+        assert_eq!(changes(&base, &base), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, theme_fx: false });
     }
 
     #[test]
     fn the_side_islands_height_and_the_right_islands_buttons_are_changes_the_running_dock_acts_on() {
         let base = prefs(true, "Ankara");
         let tall = Prefs { side_tall: true, ..base.clone() };
-        assert_eq!(changes(&base, &tall), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: true, side_size: false, status: false, search: false, autohide: false, opaque: false });
+        assert_eq!(changes(&base, &tall), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: true, side_size: false, status: false, search: false, autohide: false, opaque: false, theme_fx: false });
         let bigger_sides = Prefs { side_size: 125, ..base.clone() };
-        assert_eq!(changes(&base, &bigger_sides), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: true, status: false, search: false, autohide: false, opaque: false });
+        assert_eq!(changes(&base, &bigger_sides), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: true, status: false, search: false, autohide: false, opaque: false, theme_fx: false });
         let reordered = Prefs { status: [vec!["volume".into()], Vec::new()], ..base.clone() };
-        assert_eq!(changes(&base, &reordered), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: true, search: false, autohide: false, opaque: false });
+        assert_eq!(changes(&base, &reordered), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: true, search: false, autohide: false, opaque: false, theme_fx: false });
         let hidden = Prefs { status: [Vec::new(), vec!["security".into()]], ..base.clone() };
         assert!(changes(&base, &hidden).status);
         // off and untouched by default, and the settings carry them through

@@ -16,7 +16,7 @@ pub fn arrived(letter: char) {
         Arrival::Nothing => log::info!("shell: a removable drive came; AutoPlay says to do nothing"),
         Arrival::OpenDrive => {
             log::info!("shell: a removable drive came; it opens (AutoPlay)");
-            crate::dock::actions::run_rustyfiles(vec![format!("{letter}:\\")]);
+            crate::dock::actions::open_in_explorer(std::path::Path::new(&format!("{letter}:\\")), false);
         }
     });
 }

@@ -12,8 +12,10 @@
 //! three seconds, and a file write only when the set of faults changed. The page does nothing while it is not shown.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
 use gpui_kit::*;
 
@@ -24,9 +26,8 @@ pub const FILE: &str = "dock-parts.txt";
 
 /// How often the dock looks at its parts.
 const HOST_EVERY: Duration = Duration::from_secs(3);
-/// How often the page looks at the file while it is shown.
-const PAGE_EVERY: Duration = Duration::from_secs(2);
-/// The page stops looking when it has not been drawn for this long (a page nobody sees needs no news).
+/// The page stops looking when it has not been drawn for this long.
+#[cfg(test)]
 const PAGE_GIVES_UP: Duration = Duration::from_secs(30);
 
 // ---------------------------------------------------------------- the file's format
@@ -38,6 +39,7 @@ pub fn encode(faults: &[(Part, Why)]) -> String {
 
 /// The faults a file holds. A line that is not understood is skipped (a newer build may write words this one does not know), and a
 /// pair is not listed twice.
+#[cfg(test)]
 pub fn decode(text: &str) -> Vec<(Part, Why)> {
     let mut out: Vec<(Part, Why)> = Vec::new();
     for line in text.lines() {
@@ -176,68 +178,11 @@ pub fn start(cx: &mut App) {
     .detach();
 }
 
-// ---------------------------------------------------------------- the page's side
+// ---------------------------------------------------------------- test-only reader helpers
 
-struct Seen {
-    faults: Vec<(Part, Why)>,
-    /// When the page last asked to be kept up to date.
-    asked: Option<Instant>,
-}
-
-static SEEN: Mutex<Seen> = Mutex::new(Seen { faults: Vec::new(), asked: None });
-static LOOPING: AtomicBool = AtomicBool::new(false);
-
-/// What the last look found.
-pub fn cached() -> Vec<(Part, Why)> {
-    SEEN.lock().unwrap_or_else(|p| p.into_inner()).faults.clone()
-}
-
-/// What a look finds: nothing when no dock answers, else the file's faults. Reads a file and writes to a pipe: never on the UI thread.
-fn read_now() -> Vec<(Part, Why)> {
-    if !super::control::is_running() {
-        return Vec::new();
-    }
-    file_path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| decode(&t)).unwrap_or_default()
-}
-
-/// Whether the page should keep looking: it was drawn lately, and the switch is on.
+#[cfg(test)]
 fn wants_looking(asked: Option<Instant>, now: Instant, dock_on: bool) -> bool {
     dock_on && asked.is_some_and(|t| now.saturating_duration_since(t) < PAGE_GIVES_UP)
-}
-
-/// The Dock page was built: keeps the faults up to date for a while (one background look every two seconds, a redraw only when the
-/// answer changed). Called from the page's build, so it costs a lock and a flag.
-pub fn poll(cx: &mut App) {
-    let on = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_enabled);
-    SEEN.lock().unwrap_or_else(|p| p.into_inner()).asked = Some(Instant::now());
-    if !on || LOOPING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    cx.spawn(async move |cx| {
-        loop {
-            let found = cx.background_executor().spawn(async { read_now() }).await;
-            let again = cx.update(|cx| {
-                let changed = {
-                    let mut g = SEEN.lock().unwrap_or_else(|p| p.into_inner());
-                    let changed = g.faults != found;
-                    g.faults = found;
-                    changed
-                };
-                if changed {
-                    cx.refresh_windows();
-                }
-                let on = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_enabled);
-                let asked = SEEN.lock().unwrap_or_else(|p| p.into_inner()).asked;
-                wants_looking(asked, Instant::now(), on)
-            });
-            if !again {
-                break;
-            }
-            cx.background_executor().timer(PAGE_EVERY).await;
-        }
-        LOOPING.store(false, Ordering::SeqCst);
-    })
-    .detach();
 }
 
 #[cfg(test)]

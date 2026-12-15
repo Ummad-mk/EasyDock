@@ -83,7 +83,7 @@ fn disabled_by_environment() -> bool {
 /// the user's own dock with a number from its own test settings, and the user's dock, reading its real file, would keep that number for
 /// a while. `sync_process` only asks the dock to read the file again, which can do no such harm.
 pub fn may_send_size() -> bool {
-    may_send_size_in(crate::background::side_process(), disabled_by_environment(), std::env::var_os("RUSTYFILES_CONFIG_DIR").is_some_and(|d| !d.is_empty()))
+    may_send_size_in(false, disabled_by_environment(), std::env::var_os("EASYDOCK_CONFIG_DIR").or_else(|| std::env::var_os("COOLDOCK_CONFIG_DIR")).is_some_and(|d| !d.is_empty()))
 }
 
 fn may_send_size_in(side_process: bool, no_dock: bool, config_dir_override: bool) -> bool {
@@ -233,7 +233,7 @@ pub struct Keys {
     pub layout_mode: crate::settings::DockLayoutMode,
     pub edge_side: crate::settings::EdgePanelSide,
     pub edge_handle: [u16; 5],
-    pub top_pill: [u16; 4],
+    pub top_pill: [u16; 5],
 }
 
 impl Keys {
@@ -298,6 +298,7 @@ impl Keys {
                 s.dock_top_pill.idle_height.round().clamp(16.0, 100.0) as u16,
                 u16::from(s.dock_top_pill.show_clock_in_idle),
                 u16::from(s.dock_top_pill.show_notif_dot_in_idle),
+                s.dock_top_pill.idle_style as u16,
             ],
         }
     }
@@ -336,8 +337,7 @@ fn wait_until_running(started: Option<Instant>) -> bool {
 /// spawn, at most a few seconds when a dock that was just started has to be stopped again): call it off the UI thread.
 /// Does nothing in a side process (DirectLook, the dock itself) or when `RUSTYFILES_NO_DOCK` is set.
 pub fn sync_process(s: &Settings) {
-    // (nor an Open / Save window another program opened: a helper of a few seconds starts and stops no dock, issue 1459)
-    if crate::background::side_process() || disabled_by_environment() || std::env::args().nth(1).as_deref() == Some("--pick") {
+    if disabled_by_environment() || std::env::args().nth(1).as_deref() == Some("--pick") {
         return;
     }
     let _one_at_a_time = BUSY.lock().unwrap_or_else(|p| p.into_inner());
@@ -441,7 +441,7 @@ pub fn stop_now() -> bool {
 /// with Explorer up since 16:23:38 and the bottom of the screen empty all that time. Costs the read of the settings file, one look
 /// for the dock's pipe and one process start; blocks for none of them longer than a moment. Returns whether a dock was started here.
 pub fn start_early(s: &Settings) -> bool {
-    if !s.dock_enabled || crate::background::side_process() || disabled_by_environment() {
+    if !s.dock_enabled || disabled_by_environment() {
         return false;
     }
     if shell_owns_the_dock(shell_switch_on(), rf_win::shell_switch::explorer_is_shell()) {
@@ -486,7 +486,7 @@ fn shell_owns_the_dock(switch_on: bool, explorer_is_shell: bool) -> bool {
 
 /// At the start of the main rustyfiles: starts the dock when the setting is on (off the UI thread).
 pub fn start_if_wanted(s: &Settings) {
-    if !s.dock_enabled || crate::background::side_process() || disabled_by_environment() {
+    if !s.dock_enabled || disabled_by_environment() {
         return;
     }
     let s = s.clone();
@@ -543,7 +543,7 @@ mod tests {
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {
-        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, seasonal: true, hover_previews: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new()), shell: [false; 5], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, theme: crate::settings::ThemePref::System, translucent_opacity_pct: 38, layout_mode: crate::settings::DockLayoutMode::Classic, edge_side: crate::settings::EdgePanelSide::Right, edge_handle: [6, 140, 50, 80, 260], top_pill: [160, 32, 1, 1] }
+        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, seasonal: true, hover_previews: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new()), shell: [false; 5], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, theme: crate::settings::ThemePref::System, adaptive_tone: false, opaque: false, translucent_opacity_pct: 38, layout_mode: crate::settings::DockLayoutMode::Classic, edge_side: crate::settings::EdgePanelSide::Right, edge_handle: [6, 140, 50, 80, 260], top_pill: [160, 32, 1, 1, 0] }
     }
 
     #[test]

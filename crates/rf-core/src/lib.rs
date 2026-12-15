@@ -3,30 +3,19 @@
 pub mod ical;
 pub mod addrcmd;
 pub mod entry;
-pub mod filediff;
 pub mod format;
 pub mod history;
 pub mod hotkey;
-pub mod media_duration;
 pub mod tr;
 pub mod namefilter;
-pub mod navtree;
 pub mod openrules;
 pub mod organize;
-pub mod panecompare;
 pub mod previewpane;
 pub mod recycle_bin;
-pub mod propcols;
 pub mod rename;
-pub mod shelf;
 pub mod sort;
 pub mod sortkeys;
 pub mod dcjpeg;
-pub mod thumbcache;
-pub mod tags;
-pub mod touched;
-pub mod transfer;
-pub mod treemap;
 
 pub use entry::{Entry, EntryKind, attrs};
 pub use history::{History, Location};
@@ -61,4 +50,3 @@ pub fn read_config(path: &std::path::Path) -> std::io::Result<String> {
 }
 pub mod desktop;
 pub mod textload;
-pub mod wintags;

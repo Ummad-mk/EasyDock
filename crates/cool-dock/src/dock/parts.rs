@@ -29,6 +29,7 @@
 //! of reading it, are in `parts_status.rs`.
 
 use crate::settings::Settings;
+#[cfg(test)]
 use crate::t;
 
 /// One of the things the one switch starts besides the islands.
@@ -72,6 +73,7 @@ impl Part {
         }
     }
 
+    #[cfg(test)]
     pub fn from_token(token: &str) -> Option<Part> {
         Part::ALL.into_iter().find(|p| p.token() == token)
     }
@@ -102,7 +104,8 @@ impl Part {
         }
     }
 
-    /// What the part is called in a sentence ("... holds off: Windows tuşu, Alt+Tab").
+    /// What the part is called in a sentence.
+    #[cfg(test)]
     pub fn label(self) -> &'static str {
         match self {
             Part::Desktop => t!("masaüstü"),
@@ -141,20 +144,21 @@ pub fn run_flags(s: &Settings) -> [bool; 5] {
 }
 
 /// The parts the file holds off (own value false), whether or not the switch is on.
+#[cfg(test)]
 pub fn held_off(s: &Settings) -> Vec<Part> {
     Part::ALL.into_iter().filter(|p| !p.own_value(s)).collect()
 }
 
-/// "Hepsini aç": every override cleared, so every part follows the switch (the desktop too: the button is shown for a file that
-/// holds parts off from before the one switch, and one press has to give the whole dock).
+/// Every override cleared so every part follows the dock switch.
+#[cfg(test)]
 pub fn clear_overrides(s: &mut Settings) {
     for p in Part::ALL {
         p.set_own_value(s, true);
     }
 }
 
-/// The one line the Dock page shows when the file holds parts off, or `None` when it holds none. Shown only while the switch is on:
-/// with the dock off nothing runs either way, and the line is for the moment the user turns it on.
+/// Summary line when overrides hold parts off while enabled.
+#[cfg(test)]
 pub fn held_off_line(s: &Settings) -> Option<String> {
     // (the desktop has its own switch on the Masaüstü page: a desktop that is off is a choice, not a thing to report)
     let held: Vec<Part> = held_off(s).into_iter().filter(|p| *p != Part::Desktop).collect();
@@ -165,33 +169,32 @@ pub fn held_off_line(s: &Settings) -> Option<String> {
     Some(format!("{} {}", t!("Ayar dosyası şunları kapalı tutuyor, bu yüzden çalışmıyor:"), labels.join(", ")))
 }
 
-// ---------------------------------------------------------------- the texts of the one switch
-
+#[cfg(test)]
 pub fn switch_title() -> &'static str {
-    t!("rustyfiles Dock'unu kullan")
+    t!("EasyDock'u kullan")
 }
 
-/// What the one switch does, one short line each (the Settings search reads it, so the old names are in it: masaüstü, görev çubuğu,
-/// tepsi, Windows tuşu, Alt+Tab).
+#[cfg(test)]
 pub fn switch_description() -> &'static str {
-    t!("Başlat, arama ve denetim merkeziyle ekranın altında üç yüzen ada.\nKendi masaüstümüz (duvar kâğıdı ve simgeler), Explorer'ınkinin üstünde.\nProgramların tepsi simgeleri Dock'ta.\nDock çalıştığı sürece Windows görev çubuğu gizlenir; Dock durunca geri gelir.\nWindows tuşu ve Alt+Tab, Windows'unkini değil rustyfiles'ınkini açar.")
+    t!("Başlat, arama ve denetim merkeziyle ekranın altında üç yüzen ada.\nKendi masaüstümüz (duvar kâğıdı ve simgeler), Explorer'ınkinin üstünde.\nProgramların tepsi simgeleri Dock'ta.\nDock çalıştığı sürece Windows görev çubuğu gizlenir; Dock durunca geri gelir.\nWindows tuşu ve Alt+Tab, Windows'unkini değil EasyDock'unkini açar.")
 }
 
-/// The warning about the keyboard hook, under the switch.
+#[cfg(test)]
 pub fn keyboard_warning() -> &'static str {
-    t!("Windows tuşu ve Alt+Tab için klavye, sistem genelinde bir kancayla dinlenir; yalnızca Windows tuşuna tek başına basmaya (ve Windows tuşuyla E ya da D'ye) ve Alt+Tab'a (açıkken Sekme, oklar, Enter, Esc ve Alt'ı bırakmaya da) bakılır, başka hiçbir tuşu saklamaz, kaydetmez ya da başka yere göndermez. Windows'un kendi Başlat menüsü ve öndeki programın menü çubuğu açılmasın diye tek bir görünmez, hiçbir şey yapmayan tuş gönderilir. Explorer kabuk değilken Win+E bir rustyfiles penceresi açar, Win+D masaüstünü gösterir; Windows tuşlu diğer kısayollara dokunulmaz. rustyfiles durursa ya da takılırsa Windows eski davranışına döner.")
+    t!("Windows tuşu ve Alt+Tab için klavye, sistem genelinde bir kancayla dinlenir.")
 }
 
-/// The warning about the taskbar, under the switch.
+#[cfg(test)]
 pub fn taskbar_warning() -> &'static str {
-    t!("Windows'un hiçbir görev çubuğu ayarı değiştirilmez. Görev çubuğu, Dock durunca geri gelir. Dock beklenmedik biçimde ölürse küçük bir yardımcı program (rustyfiles-shellguard.exe) onu bir iki saniye içinde geri getirir; yardımcı çalışmıyorsa görev çubuğu hiç gizlenmez.")
+    t!("Windows'un hiçbir görev çubuğu ayarı değiştirilmez. Görev çubuğu, Dock durunca geri gelir.")
 }
 
-/// The line on the Masaüstü page: the desktop has no switch of its own.
+#[cfg(test)]
 pub fn desktop_comes_with_the_dock() -> &'static str {
-    t!("Masaüstü Dock'la birlikte gelir: açıp kapatmak için Dock sayfasındaki Dock anahtarı kullanılır. Burada yalnızca masaüstünün kendi seçimleri vardır.")
+    t!("Masaüstü Dock'la birlikte gelir.")
 }
 
+#[cfg(test)]
 pub fn clear_button() -> &'static str {
     t!("Hepsini aç")
 }
@@ -228,16 +231,17 @@ impl Why {
         }
     }
 
+    #[cfg(test)]
     pub fn from_token(token: &str) -> Option<Why> {
         [Why::GuardMissing, Why::GuardNotConfirmed, Why::GuardLost, Why::RecordNotSaved, Why::HookRefused, Why::NotStarted].into_iter().find(|w| w.token() == token)
     }
 
-    /// The one honest line for a part that could not start. It always says the rest keep running.
+    #[cfg(test)]
     pub fn line(self, part: Part) -> String {
         let what = match (self, part) {
-            (Why::GuardMissing, _) => t!("Görev çubuğu gizlenemedi: rustyfiles-shellguard.exe program dosyasının yanında bulunamadı."),
-            (Why::GuardNotConfirmed, _) => t!("Görev çubuğu gizlenemedi: yardımcı program (rustyfiles-shellguard.exe) çalıştığını bildirmedi."),
-            (Why::GuardLost, _) => t!("Görev çubuğu geri getirildi: yardımcı program (rustyfiles-shellguard.exe) durdu."),
+            (Why::GuardMissing, _) => t!("Görev çubuğu gizlenemedi: easydock-shellguard.exe program dosyasının yanında bulunamadı."),
+            (Why::GuardNotConfirmed, _) => t!("Görev çubuğu gizlenemedi: yardımcı program çalıştığını bildirmedi."),
+            (Why::GuardLost, _) => t!("Görev çubuğu geri getirildi: yardımcı program durdu."),
             (Why::RecordNotSaved, _) => t!("Görev çubuğu gizlenemedi: geri getirme kaydı yazılamadığı için hiçbir şey gizlenmez."),
             (Why::HookRefused, _) => t!("Windows tuşu ve Alt+Tab çalışmıyor: Windows klavye kancasını vermedi."),
             (Why::NotStarted, Part::Desktop) => t!("Masaüstü başlatılamadı."),
@@ -249,8 +253,7 @@ impl Why {
     }
 }
 
-/// The failures a status file or a status list holds, one line each, a pair of parts that share a cause (the Windows key and Alt+Tab
-/// share the one hook) said once.
+#[cfg(test)]
 pub fn failure_lines(failures: &[(Part, Why)]) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for &(part, why) in failures {
@@ -265,7 +268,7 @@ pub fn failure_lines(failures: &[(Part, Why)]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dock_page::while_turkish;
+    use crate::while_turkish;
 
     /// Issue 812: as the shell there is no Explorer desktop, so "use Windows' own desktop" left a black screen: the shell runs with
     /// its own desktop, and the Dock's switch on, whatever the file says. Outside the shell nothing changes.

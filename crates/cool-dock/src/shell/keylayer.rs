@@ -275,24 +275,6 @@ impl Actions for GpuiActions<'_> {
     }
 
     fn open_files_window(&mut self) {
-        // in the file manager's own process: a window of its own, at the start place; in the dock: the program itself, as the dock's
-        // places do (the running rustyfiles takes it, none running starts one; "This PC" is a place we show ourselves, so this never
-        // goes to Explorer)
-        if ROLE.get() == Some(&Role::Main) {
-            // With Settings › "Open folders from other programs in a new window" off, a window that is open takes it as a tab, as it
-            // does when the dock hands Win+E over: the same way in, so the setting holds whichever process caught the key (it was
-            // a new window every time here).
-            let prefs = self.cx.global::<crate::settings::Settings>();
-            if !prefs.launch_in_new_window || (crate::workspace::can_restore_win_e_session(prefs) && !crate::workspace::has_browser_window(self.cx)) {
-                crate::workspace::route_ipc_shown(crate::workspace::WIN_E_ARG.to_string(), self.cx);
-                return;
-            }
-            // (in front: this program is not the one in front when the key comes, issue 367)
-            if let Some(rf_win::switcher::activate::Outcome::Flashed) = crate::open_main_window_in_front(None, self.cx) {
-                log::info!("win+e: Windows would not let the new window come to the front; its taskbar button flashes");
-            }
-            return;
-        }
         let _ = std::process::Command::new("explorer.exe").spawn();
     }
 
@@ -305,11 +287,13 @@ impl Actions for GpuiActions<'_> {
     }
 
     fn open_quick_search(&mut self) {
-        crate::dock::actions::run_rustyfiles(vec![crate::quick_search::LAUNCH_ARG.to_string()]);
+        crate::dock::toggle_start(self.cx);
     }
 
     fn start_snip(&mut self) {
-        crate::snip::start(self.cx);
+        std::thread::spawn(|| {
+            let _ = rf_win::shell::open(std::path::Path::new("ms-screenclip:"));
+        });
     }
 
     fn show_input_panel(&mut self, view: View) {
@@ -378,118 +362,47 @@ struct KeysHost {
 
 impl Global for KeysHost {}
 
-/// Which process runs the layer: the dock (the shell host: the Windows key, Alt+Tab, and Win+E for the default file manager), or the
-/// file manager's own process, which only takes Win+E, and only while no dock runs (one of them takes it, never both).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Dock,
-    Main,
 }
 
-static ROLE: std::sync::OnceLock<Role> = std::sync::OnceLock::new();
-
-/// Whether this process takes Win+E alone: rustyfiles is the default file manager, and (in the file manager's process) no dock runs.
-///
-/// WHY (issue 44): Windows 11 26H2 and 25H2 are given a new Win+E path that starts File Explorer directly,
-/// without the registry key the default-file-manager setting writes (Directory Opus has the same trouble; their forum names a feature
-/// flag, 63202390). Catching the chord with the keyboard layer is what still works, as long as a rustyfiles process runs.
-pub fn win_e_wanted(role: Role, default_fm: bool, dock_enabled: bool) -> bool {
-    default_fm && (role == Role::Dock || !dock_enabled)
-}
-
-/// The file manager's process: whether the dock it leaves Win+E to answers on its pipe (read by [`watch`] every few seconds, off the
-/// UI thread). True until the first look, so a dock still starting is not raced for the key. Why (Discord, 2026-12-01): with the
-/// Dock switched on in Settings but its process gone (its windows closed), the file manager left Win+E to it and no one took the
-/// key, so Win+E opened File Explorer and the log had no "keys:" line at all.
-static DOCK_ANSWERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-/// The dock setting as the file manager's process acts on it: on only while a dock answers too.
-fn dock_in_charge(role: Role, dock_enabled: bool, dock_answers: bool) -> bool {
-    dock_enabled && (role == Role::Dock || dock_answers)
-}
-
-/// The settings file was (re)read, or the host started: brings the layer in line with the two settings. Cheap when nothing changed.
+/// Keeps the keyboard layer in line with Dock settings.
 pub fn on_settings(cx: &mut App) {
-    apply(cx, Role::Dock);
+    apply(cx);
 }
 
-/// The file manager's process: takes Win+E while rustyfiles is the default file manager and no dock runs, and looks again every few
-/// seconds (the Settings switch writes the registry, not the settings file). Not for test copies.
-pub fn watch_main(cx: &mut App) {
-    apply(cx, Role::Main);
-    watch(cx, Role::Main);
-}
+pub fn watch(_cx: &mut App, _role: Role) {}
 
-/// Looks every few seconds at what the layer depends on outside the settings file (the default-file-manager registration, which the
-/// Settings switch writes from another process) and brings the layer in line when it changed.
-pub fn watch(cx: &mut App, role: Role) {
-    cx.spawn(async move |cx| {
-        let mut last = None;
-        loop {
-            cx.background_executor().timer(Duration::from_secs(4)).await;
-            let now = cx.update(|cx| (rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES), cx.try_global::<Settings>().is_some_and(|s| s.dock_enabled)));
-            // (the file manager's process also asks whether the dock it would leave Win+E to is there at all)
-            let answers = if role == Role::Main && now.1 { cx.background_executor().spawn(async { crate::dock::control::is_running() }).await } else { true };
-            let was = DOCK_ANSWERS.swap(answers, std::sync::atomic::Ordering::Relaxed);
-            if role == Role::Main && now.0 && now.1 && was != answers {
-                log::info!("keys: the dock {}", if answers { "answers again: Win+E is left to it" } else { "does not answer: the file manager takes Win+E" });
-            }
-            let now = (now.0, now.1, answers);
-            if last.is_some_and(|l| l != now) || was != answers {
-                cx.update(|cx| apply(cx, role));
-            }
-            last = Some(now);
-        }
-    })
-    .detach();
-}
-
-fn apply(cx: &mut App, role: Role) {
-    let _ = ROLE.set(role);
-    let (win, alt) = match role {
-        Role::Dock => cx.try_global::<Settings>().map_or((false, false), wanted),
-        Role::Main => (false, false),
-    };
-    let dock_enabled = dock_in_charge(role, cx.try_global::<Settings>().is_some_and(|s| s.dock_enabled), DOCK_ANSWERS.load(std::sync::atomic::Ordering::Relaxed));
-    let win_e = win_e_wanted(role, rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES), dock_enabled);
-    if !win && !alt && !win_e {
+fn apply(cx: &mut App) {
+    let (win, alt) = cx.try_global::<Settings>().map_or((false, false), wanted);
+    let dock_enabled = cx.try_global::<Settings>().is_some_and(|s| s.dock_enabled);
+    if !win && !alt {
         stop_because(cx, "both settings are off");
-        if role == Role::Dock {
-            note_hook(win, alt, true);
-        }
+        note_hook(win, alt, true);
         return;
     }
     if !cx.has_global::<KeysHost>() {
         start(cx);
     }
-    let combos = role == Role::Dock && combos_wanted(win, super::live::current());
+    let combos = combos_wanted(win, super::live::current());
     let host = cx.global_mut::<KeysHost>();
     host.service.set_combos(combos);
-    host.service.set_win_e(win_e);
+    host.service.set_win_e(false);
     // (the dock stands in for Windows' taskbar, whose Win+1 .. Win+9 then do nothing: issue 91, beside Explorer too)
-    host.service.set_digits(role == Role::Dock && win && dock_enabled);
+    host.service.set_digits(win && dock_enabled);
     match host.service.set_wanted(win, alt) {
         Ok(()) => {
-            // the one line that says the layer is ready and what it does now (again when that changes, e.g. Explorer came back)
-            let mut line = ready_line(win, alt, combos, host.log_only);
-            if win_e && !combos {
-                // (with Win+E taken for the default file manager, only the other three chords are left to Explorer)
-                line = line.replace("Win+E, Win+D, Win+R and Win+Shift+S are left to Explorer", "Win+D, Win+R and Win+Shift+S are left to Explorer");
-                line = if win || alt { format!("{line}; Win+E opens rustyfiles (the default file manager)") } else { "keys: ready - Win+E opens rustyfiles (the default file manager)".to_string() };
-            }
+            let line = ready_line(win, alt, combos, host.log_only);
             if line != host.last_ready {
                 log::info!("{line}");
                 host.last_ready = line;
             }
-            if role == Role::Dock {
-                note_hook(win, alt, true);
-            }
+            note_hook(win, alt, true);
         }
         Err(e) => {
             log::warn!("keys: the keyboard layer could not start: {e:#}");
-            if role == Role::Dock {
-                note_hook(win, alt, false);
-            }
+            note_hook(win, alt, false);
         }
     }
 }
@@ -565,23 +478,6 @@ fn on_posted(p: Posted, cx: &mut App) {
     let Some((log_only, shared)) = cx.try_global::<KeysHost>().and_then(|h| h.service.shared().map(|s| (h.log_only, s))) else { return };
     let mut actions = GpuiActions { cx, shared: shared.clone() };
     handle(p, log_only, &shared, &mut actions);
-}
-
-#[cfg(test)]
-mod win_e_tests {
-    use super::{Role, win_e_wanted};
-
-    #[test]
-    fn win_e_is_taken_by_one_process_only_and_only_for_the_default_file_manager() {
-        assert!(!win_e_wanted(Role::Dock, false, true) && !win_e_wanted(Role::Main, false, false), "not the default file manager: never");
-        assert!(win_e_wanted(Role::Dock, true, true), "the dock runs: the dock takes it");
-        assert!(!win_e_wanted(Role::Main, true, true), "... and the file manager leaves it to the dock");
-        assert!(win_e_wanted(Role::Main, true, false), "no dock: the file manager takes it");
-        // the Dock switched on but its process gone: the file manager acts as if there were none
-        assert!(!super::dock_in_charge(Role::Main, true, false) && super::dock_in_charge(Role::Main, true, true));
-        assert!(super::dock_in_charge(Role::Dock, true, false), "the dock itself never waits for itself");
-        assert!(!super::dock_in_charge(Role::Main, false, true));
-    }
 }
 
 #[cfg(test)]

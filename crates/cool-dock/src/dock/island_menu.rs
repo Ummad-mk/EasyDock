@@ -747,16 +747,11 @@ impl MenuView {
                 if let Some(tool) = self.ime.as_ref().and_then(|ime| ime.tools.get(usize::from(i))) {
                     // (in a process of its own: the IME is loaded there, not in the dock; its settings window comes to the front)
                     rf_win::look::win::allow_any_foreground();
-                    super::actions::run_rustyfiles(rf_win::inputlang::settings_args(tool));
+                    super::actions::launch_self(rf_win::inputlang::settings_args(tool));
                 }
             }
             Row::Quit => {
-                // the main app ends everything (`background::quit_all`); with no main app running the dock ends itself
-                std::thread::spawn(|| {
-                    if !crate::search_pipe::ask_quit() {
-                        super::control::stop_now();
-                    }
-                });
+                std::thread::spawn(super::control::stop_now);
             }
         }
         self.closing = true;

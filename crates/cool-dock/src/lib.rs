@@ -1,29 +1,13 @@
 pub mod calc;
 pub mod dock;
-pub mod dock_page;
 pub mod fluent_menu;
 pub mod glass;
 pub mod glass_watch;
 pub mod i18n;
 pub mod i18n_en;
-pub mod image_cache;
 pub mod liquid;
-pub mod prompt;
 pub mod look {
     pub mod window;
-    pub mod config {
-        #[derive(Clone, Default)]
-        pub struct LookSettings;
-    }
-    #[derive(Clone, Default)]
-    pub struct ShowOpts;
-    pub mod ipc {
-        pub enum Msg {
-            Show(std::path::PathBuf, super::ShowOpts),
-            Reload,
-        }
-        pub fn send(_msg: Msg, _start: bool) {}
-    }
 }
 pub mod quick_search;
 pub mod run_names;
@@ -32,7 +16,6 @@ pub mod select_box;
 pub mod settings;
 pub mod settings_app;
 pub mod settings_merge;
-pub mod settings_nav;
 pub mod settings_rows;
 pub mod settings_view;
 pub mod shell;
@@ -40,73 +23,9 @@ pub mod shellless;
 pub mod text_menu;
 pub mod theme;
 
-// Lightweight stubs for rustyfiles-only subsystems referenced by dock/shell/settings code.
-pub mod addons {
-    pub fn program(_name: &str) -> Option<std::path::PathBuf> {
-        None
-    }
-}
-
 pub mod background {
     use std::sync::atomic::AtomicBool;
-    pub static DIRECTLOOK_PROCESS: AtomicBool = AtomicBool::new(false);
     pub static DOCK_PROCESS: AtomicBool = AtomicBool::new(true);
-    pub fn side_process() -> bool {
-        false
-    }
-    pub fn sync_tray(_: bool) {}
-    pub fn sync_explorer_catch(_: bool) {}
-}
-
-pub mod search_pipe {
-    use std::path::PathBuf;
-    pub const START_ARG: &str = "--no-window";
-
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub struct Request {
-        pub id: u64,
-        pub query: String,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Index {
-        Ready,
-        Building,
-        Off,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub struct Hit {
-        pub score: i32,
-        pub dir: bool,
-        pub path: PathBuf,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub struct Reply {
-        pub id: u64,
-        pub index: Index,
-        pub hits: Vec<Hit>,
-    }
-
-    pub fn next_id() -> u64 {
-        1
-    }
-    pub fn ask(_req: &Request) -> bool {
-        false
-    }
-    pub fn ask_quit() -> bool {
-        false
-    }
-    pub fn main_is_running() -> bool {
-        false
-    }
-    pub fn is_reply(_line: &str) -> bool {
-        false
-    }
-    pub fn decode_reply(_line: &str) -> Option<Reply> {
-        None
-    }
 }
 
 pub mod actions {
@@ -117,75 +36,25 @@ pub mod actions {
     pub struct DialogPrev;
 }
 
-pub mod hover_tip {
-    pub fn dismiss(_cx: &mut gpui_kit::App) {}
-}
-
-pub mod snip {
-    pub fn start(_cx: &mut gpui_kit::App) {}
-    pub fn start_after(_delay: std::time::Duration, _cx: &mut gpui_kit::App) {}
-    pub fn stop(_cx: &mut gpui_kit::App) {}
-}
-
 pub mod installer {
-    pub const APP_ID: &str = "com.cooldock.app";
+    pub const APP_ID: &str = "com.easydock.app";
 }
 
-pub mod quick_commands {
-    pub type QuickCommand = serde_json::Value;
-    pub fn defaults() -> Vec<QuickCommand> {
-        Vec::new()
+#[cfg(test)]
+pub(crate) fn while_turkish(body: impl Fn()) {
+    for _ in 0..400 {
+        if crate::i18n::is_tr() {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&body));
+            if crate::i18n::is_tr() {
+                if let Err(e) = result {
+                    std::panic::resume_unwind(e);
+                }
+                return;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
-}
-
-pub mod aliases {
-    pub fn set(_aliases: std::collections::BTreeMap<String, std::path::PathBuf>) {}
-}
-
-pub mod themes {
-    pub fn set(_folder: &str) {}
-    pub fn apply(_p: &mut crate::theme::Palette) {}
-}
-
-pub mod places {
-    pub static RECENT_ARRIVALS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    pub fn set_custom_places(_places: Vec<String>) {}
-}
-
-pub mod icon_theme {
-    pub fn prewarm_known_folders() {}
-    pub fn prewarm(_pack: &str) {}
-    pub fn clear_caches() {}
-    pub fn refresh_packs() {}
-}
-
-pub mod picker {
-    pub fn mirror_windows_apps(_apps: Vec<String>) {}
-}
-
-pub mod state_api {
-    pub fn apply(_on: bool, _cx: &mut gpui_kit::App) {}
-}
-
-pub mod ferry {
-    pub fn apply(_cx: &mut gpui_kit::App) {}
-}
-
-pub mod workspace {
-    pub const SELECT_HERE_PREFIX: &str = "--select-here:";
-    pub const WIN_E_ARG: &str = "--win-e";
-    pub fn route_ipc(_msg: String, _cx: &mut gpui_kit::App) {}
-    pub fn route_ipc_shown(_msg: String, _cx: &mut gpui_kit::App) {}
-    pub fn can_restore_win_e_session(_prefs: &crate::settings::Settings) -> bool {
-        false
-    }
-    pub fn has_browser_window(_cx: &gpui_kit::App) -> bool {
-        false
-    }
-}
-
-pub fn open_main_window_in_front(_loc: Option<()>, _cx: &mut gpui_kit::App) -> Option<rf_win::switcher::activate::Outcome> {
-    None
+    panic!("the interface language did not settle on Turkish");
 }
 
 pub mod icons {

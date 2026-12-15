@@ -1044,7 +1044,7 @@ impl CcView {
             return;
         }
         self.closing = true;
-        crate::settings_view::open_dock_settings(cx);
+        super::actions::open_dock_settings_app(cx);
         cx.defer(|cx| super::panel::close(CloseCause::Chosen, cx));
     }
 
@@ -1122,7 +1122,10 @@ impl CcView {
         self.closing = true;
         cx.defer(|cx| {
             super::panel::close(CloseCause::Chosen, cx);
-            crate::snip::start_after(Duration::from_millis(350), cx);
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(200));
+                super::panel_parts::open_uri("ms-screenclip:");
+            });
         });
     }
 

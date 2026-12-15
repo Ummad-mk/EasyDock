@@ -3,45 +3,14 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::select_box::{Choice, select_box};
 use crate::settings::{self, Settings};
-use crate::settings_nav::{Place, Sub};
 use crate::t;
 use crate::theme::{self, Palette};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Page {
-    General,
-    Appearance,
-    Layout,
-    Files,
-    Actions,
-    Tags,
-    Dock,
-    Desktop,
-    FileTypes,
-    Ferry,
-    Search,
-    Addons,
-    Speed,
-    Organizer,
-    Look,
-    Advanced,
-    About,
-}
-
-impl Page {
-    pub fn label(self) -> &'static str {
-        match self {
-            Page::Dock => t!("Dock"),
-            _ => t!("Ayarlar"),
-        }
-    }
-}
 
 #[derive(Default)]
 struct UiState {
@@ -55,86 +24,6 @@ fn ui(cx: &mut App) -> &mut UiState {
         cx.set_global(UiState::default());
     }
     cx.global_mut::<UiState>()
-}
-
-pub(crate) fn part_at(_len: usize, _sub: Sub) {}
-pub(crate) fn note_as(_sub: Sub) {}
-
-pub fn open_page(_page: Page, cx: &mut App) {
-    open_dock_settings(cx);
-}
-
-pub fn open_place(_place: Place, cx: &mut App) {
-    open_dock_settings(cx);
-}
-
-pub fn open_dock_settings(cx: &mut App) {
-    let existing = cx
-        .windows()
-        .into_iter()
-        .find_map(|h| h.downcast::<DockSettingsView>());
-    if let Some(handle) = existing {
-        let _ = handle.update(cx, |_, window, _| {
-            window.activate_window();
-        });
-        return;
-    }
-    let bounds = Bounds::centered(None, size(px(820.), px(700.)), cx);
-    let opts = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Cool Dock Settings".into()),
-            appears_transparent: true,
-            ..Default::default()
-        }),
-        window_min_size: Some(size(px(540.), px(420.))),
-        ..Default::default()
-    };
-    let _ = cx.open_window(opts, |window, cx| {
-        cx.new(|cx| DockSettingsView::new(window, cx))
-    });
-}
-
-struct DockSettingsView {
-    scroll: ScrollHandle,
-}
-
-impl DockSettingsView {
-    fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
-        Self {
-            scroll: ScrollHandle::new(),
-        }
-    }
-}
-
-impl Render for DockSettingsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::for_window(window);
-        let s = cx.global::<Settings>().clone();
-        let items = crate::dock_page::page(&p, &s, None, None);
-
-        v_flex()
-            .size_full()
-            .bg(p.window_bg)
-            .text_color(p.text)
-            .child(TitleBar::new().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Cool Dock Settings")))
-            .child(
-                div()
-                    .id("dock-settings-scroll")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .px_6()
-                    .py_4()
-                    .child(
-                        v_flex()
-                            .max_w(px(760.))
-                            .mx_auto()
-                            .gap_3()
-                            .children(items),
-                    ),
-            )
-    }
 }
 
 // ---------------------------------------------------------------- controls
@@ -481,42 +370,6 @@ pub(crate) fn slider_for(
         }
     })
     .into_any_element()
-}
-
-pub(crate) fn slider_frozen(p: &Palette, value: u8, max: u8) -> AnyElement {
-    let frac = if max == 0 { 0.0 } else { (value.min(max) as f32) / (max as f32) };
-    div()
-        .relative()
-        .w(px(SLIDER_W))
-        .h(px(24.))
-        .flex_shrink_0()
-        .opacity(0.42)
-        .child(
-            div()
-                .absolute()
-                .left(px(THUMB / 2.0))
-                .right(px(THUMB / 2.0))
-                .top(px(10.))
-                .h(px(4.))
-                .rounded_full()
-                .bg(p.pressed)
-                .child(div().h_full().rounded_full().bg(p.text_secondary).w(relative(frac))),
-        )
-        .child(
-            div().absolute().top(px(3.)).left_0().right(px(THUMB)).h(px(THUMB)).child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(relative(frac))
-                    .size(px(THUMB))
-                    .rounded_full()
-                    .bg(p.card_bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .child(div().m(px(4.)).size(px(8.)).rounded_full().bg(p.text_secondary)),
-            ),
-        )
-        .into_any_element()
 }
 
 pub(crate) fn slider_dragged(cx: &App, id: usize) -> bool {

@@ -13,7 +13,7 @@ use gpui_kit::*;
 
 use crate::settings::{
     self, AnimPref, BackdropPref, DockAppsWhere, DockLayoutMode, DockMagnify, DockPosition, DockSearch, EdgePanelSide,
-    Settings, ThemePref,
+    Settings, ThemePref, TopPillIdleStyle,
 };
 use crate::settings_view::{
     SliderSpec, button, card, dropdown, hg_focus, section, shell, slider_dragged, slider_for, sw,
@@ -544,6 +544,23 @@ fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec
             let ih = (((tp.idle_height.round().clamp(24.0, 48.0) - 24.0) / 2.0).round()) as u8;
             vec![
                 section(p, "IDLE TOP-CENTER PILL"),
+                card(
+                    p,
+                    L::LayoutGrid,
+                    "Top Pill Idle Mode",
+                    Some("Adaptive shows the medium Clock Pill on desktop and morphs to a slim Edge Strip when a maximized app is open."),
+                    dropdown(
+                        "sa-top-pill-style",
+                        p,
+                        tp.idle_style,
+                        vec![
+                            (TopPillIdleStyle::Adaptive, "Auto (Desktop Clock / Maximized Edge Strip)".into()),
+                            (TopPillIdleStyle::ClockPill, "Clock Pill (Medium)".into()),
+                            (TopPillIdleStyle::EdgeStrip, "Edge Strip Style (Slim)".into()),
+                        ],
+                        |st, v| st.dock_top_pill.idle_style = v,
+                    ),
+                ),
                 live_slider_row(
                     p,
                     16,

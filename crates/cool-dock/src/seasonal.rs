@@ -78,7 +78,7 @@ pub fn notice_once(cx: &mut App) {
 fn on_notice(arg: &str, cx: &mut App) {
     match arg {
         "seasonal:off" => crate::settings::update(cx, |s| s.seasonal_decor = false),
-        "seasonal:settings" => crate::settings_view::open_place(crate::settings_nav::Place::sub(crate::settings_nav::Sub::GeneralSeasonal), cx),
+        "seasonal:settings" => crate::dock::actions::open_dock_settings_app(cx),
         _ => {}
     }
 }
