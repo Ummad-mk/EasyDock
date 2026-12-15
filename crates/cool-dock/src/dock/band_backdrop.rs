@@ -162,7 +162,7 @@ fn resolve_style_change(current: Style, incoming: Style, active: bool, animation
 fn inset_start_rect(start_raw: Rect, win_rect: Rect, radius_px: f32, edge: DockEdge) -> Rect {
     let inset = (radius_px * 0.5).round() as i32;
     match edge {
-        DockEdge::Bottom => {
+        DockEdge::Bottom | DockEdge::Top => {
             let l = (start_raw.left + inset).min((start_raw.left + start_raw.right) / 2);
             let r = (start_raw.right - inset).max(l + 1);
             Rect::new(
@@ -172,7 +172,7 @@ fn inset_start_rect(start_raw: Rect, win_rect: Rect, radius_px: f32, edge: DockE
                 start_raw.bottom.clamp(win_rect.top, win_rect.bottom),
             )
         }
-        DockEdge::Right => {
+        DockEdge::Right | DockEdge::Left => {
             let t = (start_raw.top + inset).min((start_raw.top + start_raw.bottom) / 2);
             let b = (start_raw.bottom - inset).max(t + 1);
             Rect::new(
@@ -274,7 +274,7 @@ pub(super) fn start(cx: &mut App) {
 
 /// Starts, refreshes, or tears down the backdrop tasks when `dock_maximized_backdrop` or related dock settings change (issue 1065).
 pub(super) fn on_settings(cx: &mut App) {
-    let want_on = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_maximized_backdrop.is_on());
+    let want_on = !super::host::split_mode(cx) && cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_maximized_backdrop.is_on());
     match lifecycle_action(want_on, cx.has_global::<BackdropHost>()) {
         LifecycleAction::Start => start_running(cx),
         LifecycleAction::Refresh => {

@@ -45,3 +45,44 @@ mod tbbeside_tests;
 mod tbctl_tests;
 #[cfg(test)]
 mod tbedge_tests;
+
+/// Runs the `--beside-guard` taskbar-hide guard mode directly (allowing EasyDock.exe to self-host the guard
+/// without requiring a separate `rustyfiles-shellguard.exe` binary).
+pub fn run_beside_cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
+    let args = match cli::parse(args) {
+        Ok(a) => a,
+        Err(_) => return 2,
+    };
+    let cli::Mode::Beside(pid) = args.mode else {
+        return 2;
+    };
+    let dir = paths::choose_state_dir(
+        args.state_dir.as_deref(),
+        args.test_shell.is_some(),
+        &|k| std::env::var_os(k),
+        &std::env::temp_dir(),
+        std::process::id(),
+    );
+    let mut registry = win::registry::RealRegistry;
+    let mut procs = win::procs::RealProcesses::new(None);
+    let mut hotkey = fakes::NoHotkey;
+    let mut session = win::session::RealSession::new(win::session::Names::real());
+    let mut workarea = win::workarea::RealWorkAreas;
+    let mut taskbar = win::taskbar::RealTaskbar;
+    let mut store = statefile::FsStore { path: statefile::path_in(&dir) };
+    let mut ui = win::ui::RealUi;
+    win::session::install_end_session_handler();
+    let mut sys = sys::Sys {
+        clock: &win::SystemClock,
+        registry: &mut registry,
+        procs: &mut procs,
+        hotkey: &mut hotkey,
+        session: &mut session,
+        workarea: &mut workarea,
+        taskbar: &mut taskbar,
+        store: &mut store,
+        ui: &mut ui,
+    };
+    let mut link = args.link.as_ref().map(|(r, d)| win::link::RealLink::new(r, d));
+    beside::run_beside_linked(&mut sys, link.as_mut().map(|l| l as &mut dyn sys::HostLink), pid, &mut |_| {})
+}

@@ -51,6 +51,11 @@ pub fn settings_args() -> Vec<String> {
     vec!["--settings=general".to_string()]
 }
 
+/// Opens or focuses the in-process EasyDock Settings window.
+pub fn open_dock_settings_app(cx: &mut gpui_kit::App) {
+    crate::settings_app::open_window(cx);
+}
+
 /// The command line that opens a folder with `path` selected in it: Explorer's own `/select,` form, which rustyfiles takes.
 pub fn show_in_folder_args(path: &std::path::Path) -> Vec<String> {
     vec![format!("/select,{}", path.display())]

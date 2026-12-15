@@ -37,12 +37,21 @@ impl StartView {
         h_flex().flex_1().min_w_0().gap(px(gap)).items_center().child(picture).child(div().min_w_0().truncate().text_size(px(text)).child(self.user.clone()))
     }
 
-    /// The gear: Windows' Settings (as the gear of Windows' own Start does; rustyfiles' settings are in its own window).
+    /// The gear: Windows' Settings (as the gear of Windows' own Start does; EasyDock Settings sits beside it).
     pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
         if !self.live() {
             return;
         }
         crate::dock::panel_parts::open_uri("ms-settings:");
+        self.finish(cx);
+    }
+
+    /// Opens the EasyDock Settings window directly from the Start menu.
+    pub(super) fn open_easydock_settings(&mut self, cx: &mut Context<Self>) {
+        if !self.live() {
+            return;
+        }
+        crate::dock::actions::open_dock_settings_app(cx);
         self.finish(cx);
     }
 
@@ -85,8 +94,11 @@ impl StartView {
     /// The header at the top of the grown panel: the account at the left, the gear and the power button at the right, all centred above
     /// the hairline that is the header's last pixel row. `opacity` is the panel's content opacity.
     pub(super) fn render_grown_head(&mut self, head: Head, opacity: f32, pal: Palette, theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
-        let (settings_focus, power_focus) = (self.settings_focus.clone(), self.power_focus.clone());
+        let (easydock_focus, settings_focus, power_focus) = (self.easydock_settings_focus.clone(), self.settings_focus.clone(), self.power_focus.clone());
         let power_on = self.power != PowerMenu::Closed;
+        let dock_settings = self
+            .row_button("start-easydock-settings", L::SlidersHorizontal, false, &easydock_focus, t!("Dock ayarları"), head.button, head.icon, head.button_radius, pal, theme)
+            .on_click(cx.listener(|this, _, _, cx| this.open_easydock_settings(cx)));
         let gear = self
             .row_button("start-settings", L::Settings, false, &settings_focus, t!("Ayarlar"), head.button, head.icon, head.button_radius, pal, theme)
             .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx)));
@@ -111,6 +123,7 @@ impl StartView {
                     .gap(px(head.buttons_gap))
                     .items_center()
                     .child(self.account(head.avatar, head.name_text, head.name_gap, pal))
+                    .child(dock_settings)
                     .child(gear)
                     .child(power),
             )

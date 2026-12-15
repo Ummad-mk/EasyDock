@@ -399,7 +399,14 @@ pub fn open(req: MenuRequest, cx: &mut App) {
 fn basis_of(mon: MonId, kind: host::Kind, cx: &App) -> Option<(f32, Rect, i32)> {
     let (scale, work) = host::monitor_work(cx)?;
     let glass = host::current_glass_rect_on(mon, kind, cx)?;
-    Some((scale, work, if host::vertical(cx) { glass.left } else { glass.top }))
+    let edge = host::island_edge(kind, cx);
+    let anchor_edge = match edge {
+        rf_win::dock::layout::DockEdge::Top => glass.bottom,
+        rf_win::dock::layout::DockEdge::Left => glass.right,
+        rf_win::dock::layout::DockEdge::Right => glass.left,
+        rf_win::dock::layout::DockEdge::Bottom => glass.top,
+    };
+    Some((scale, work, anchor_edge))
 }
 
 fn on_window_close(cx: &mut App) {
@@ -462,7 +469,31 @@ fn open_now(req: MenuRequest, cx: &mut App) {
     let ime = req.ime.clone();
     let _ = handle.update(cx, |v, _, cx| v.on_open(items, ime, req.glass.clone(), cx));
     let k = if req.kind == host::Kind::Middle { host::size_on(req.mon, cx) } else { host::side_size_on(req.mon, cx) };
-    let rect = if host::vertical(cx) { let y = geo::cursor().map_or(req.anchor_x.round() as i32, |(_, y)| y); place::beside_icon(y, glass_top, (w, h), scale, k, work) } else { place::above_icon(req.anchor_x.round() as i32, glass_top, (w, h), scale, k, work) };
+    let edge = host::island_edge(req.kind, cx);
+    let rect = match edge {
+        rf_win::dock::layout::DockEdge::Top => {
+            let gap = rf_win::dock::layout::px(geo::GAP, scale);
+            let top = (glass_top + gap).max(work.top).min(work.bottom.saturating_sub(1));
+            let pw = rf_win::dock::layout::px(w, scale).clamp(1, work.width().max(1));
+            let ph = rf_win::dock::layout::px(h, scale).clamp(1, (work.bottom - top).max(1));
+            let left = (req.anchor_x.round() as i32 - pw / 2).clamp(work.left, (work.right - pw).max(work.left));
+            Rect::from_xywh(left, top, pw, ph)
+        }
+        rf_win::dock::layout::DockEdge::Left => {
+            let gap = rf_win::dock::layout::px(geo::GAP, scale);
+            let left = (glass_top + gap).max(work.left).min(work.right.saturating_sub(1));
+            let pw = rf_win::dock::layout::px(w, scale).clamp(1, (work.right - left).max(1));
+            let ph = rf_win::dock::layout::px(h, scale).clamp(1, work.height().max(1));
+            let y = geo::cursor().map_or(req.anchor_x.round() as i32, |(_, y)| y);
+            let top = (y - ph / 2).clamp(work.top, (work.bottom - ph).max(work.top));
+            Rect::from_xywh(left, top, pw, ph)
+        }
+        rf_win::dock::layout::DockEdge::Right => {
+            let y = geo::cursor().map_or(req.anchor_x.round() as i32, |(_, y)| y);
+            place::beside_icon(y, glass_top, (w, h), scale, k, work)
+        }
+        rf_win::dock::layout::DockEdge::Bottom => place::above_icon(req.anchor_x.round() as i32, glass_top, (w, h), scale, k, work),
+    };
     host_g(cx).rect = rect;
     cx.spawn(async move |cx| {
         rf_win::window::set_dark_mode(hwnd, dark);
@@ -663,7 +694,7 @@ impl MenuView {
             Row::Labels => crate::settings::update(cx, |st| st.dock_labels = !st.dock_labels),
             Row::Magnify(m) => crate::settings::update(cx, move |st| st.dock_magnify = m),
             Row::DockSettings => {
-                crate::settings_view::open_dock_settings(cx);
+                super::actions::open_dock_settings_app(cx);
             }
             Row::Page(p) => super::panel_parts::open_uri(p.uri()),
             Row::MoreKeyboard => super::panel_parts::open_uri(Page::Language.uri()),

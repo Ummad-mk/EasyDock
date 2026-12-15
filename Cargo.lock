@@ -1056,12 +1056,13 @@ dependencies = [
 
 [[package]]
 name = "cool-dock"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "chrono",
  "crossbeam-channel",
  "dirs 6.0.0",
+ "embed-resource",
  "env_logger",
  "futures",
  "gpui-kit",
@@ -1072,6 +1073,7 @@ dependencies = [
  "raw-window-handle",
  "resvg 0.46.0",
  "rf-core",
+ "rf-shellguard",
  "rf-win",
  "serde",
  "serde_json",
@@ -5563,7 +5565,7 @@ dependencies = [
 
 [[package]]
 name = "rf-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "chardetng",
@@ -5581,7 +5583,7 @@ dependencies = [
 
 [[package]]
 name = "rf-glass"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crossbeam-channel",
  "log",
@@ -5592,7 +5594,7 @@ dependencies = [
 
 [[package]]
 name = "rf-shellguard"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "embed-resource",
  "windows 0.62.2",
@@ -5600,7 +5602,7 @@ dependencies = [
 
 [[package]]
 name = "rf-win"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "blake3",

@@ -307,9 +307,14 @@ pub fn docks_changed(cx: &mut App) {
 
 /// The settings were read: follow the thin-dock and maximised-backdrop switches.
 pub fn on_settings(cx: &mut App) {
-    let (want_thin, want_backdrop, one_bar) = cx.try_global::<Settings>().map_or((false, false, false), |s| {
-        (s.dock_thin_when_maximized, s.dock_maximized_backdrop.needs_maximized_watch(s.dock_backdrop_always), s.dock_backdrop_always && s.dock_maximized_backdrop.is_on())
-    });
+    let split = super::host::split_mode(cx);
+    let (want_thin, want_backdrop, one_bar) = if split {
+        (false, false, false)
+    } else {
+        cx.try_global::<Settings>().map_or((false, false, false), |s| {
+            (s.dock_thin_when_maximized, s.dock_maximized_backdrop.needs_maximized_watch(s.dock_backdrop_always), s.dock_backdrop_always && s.dock_maximized_backdrop.is_on())
+        })
+    };
     let want_watch = want_thin || want_backdrop;
     let Some(h) = me(cx) else { return };
     if h.enabled == want_thin && h.watch_maximized == want_watch && h.one_bar == one_bar {

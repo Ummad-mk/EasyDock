@@ -58,11 +58,24 @@ pub fn place(glass: Rect, size: (f32, f32), scale: f32, side: Side, work: Rect) 
 }
 
 /// Places a panel inward from the active dock edge, keeping the panel upright.
-/// In a right-side dock the first and last islands align the panel to their top
-/// and bottom respectively, just as they align left and right on the bottom dock.
+/// In a right-side or left-side dock the first and last islands align the panel to their top
+/// and bottom respectively, just as they align left and right on the bottom/top dock.
+/// On `DockEdge::Top`, panels open **downward** directly beneath `glass` (`glass.bottom + GAP`).
 pub fn place_on_edge(glass: Rect, size: (f32, f32), scale: f32, side: Side, work: Rect, edge: DockEdge) -> Rect {
     match edge {
         DockEdge::Bottom => place(glass, size, scale, side, work),
+        DockEdge::Top => {
+            let top = (glass.bottom + px(GAP, scale)).max(work.top).min(work.bottom.saturating_sub(1));
+            let room = (work.bottom - top).max(1);
+            let w = px(size.0, scale).clamp(1, work.width().max(1));
+            let h = px(size.1, scale).clamp(1, room);
+            let wanted = match side {
+                Side::Left => glass.left,
+                Side::Right => glass.right - w,
+            };
+            let left = wanted.clamp(work.left, (work.right - w).max(work.left));
+            Rect::from_xywh(left, top, w, h)
+        }
         DockEdge::Right => {
             let right = (glass.left - px(GAP, scale)).min(work.right).max(work.left + 1);
             let w = px(size.0, scale).clamp(1, right - work.left);
@@ -73,6 +86,17 @@ pub fn place_on_edge(glass: Rect, size: (f32, f32), scale: f32, side: Side, work
             };
             let top = wanted.clamp(work.top, (work.bottom - h).max(work.top));
             Rect::from_xywh(right - w, top, w, h)
+        }
+        DockEdge::Left => {
+            let left = (glass.right + px(GAP, scale)).max(work.left).min(work.right.saturating_sub(1));
+            let w = px(size.0, scale).clamp(1, (work.right - left).max(1));
+            let h = px(size.1, scale).clamp(1, work.height().max(1));
+            let wanted = match side {
+                Side::Left => glass.top,
+                Side::Right => glass.bottom - h,
+            };
+            let top = wanted.clamp(work.top, (work.bottom - h).max(work.top));
+            Rect::from_xywh(left, top, w, h)
         }
     }
 }
@@ -709,5 +733,26 @@ mod tests {
         assert!(!show_at(0, Rect::from_xywh(0, 0, 10, 10)));
         hide(0);
         give_back(0);
+    }
+
+    #[test]
+    fn place_on_edge_supports_left_and_top_downward() {
+        let work = Rect::from_xywh(0, 0, 1920, 1080);
+        let top_left = Rect::from_xywh(660, 6, 300, 48);
+        let start = place_on_edge(top_left, (640.0, 500.0), 1.0, Side::Left, work, DockEdge::Top);
+        assert_eq!(start.top, top_left.bottom + px(GAP, 1.0));
+        assert_eq!(start.left, top_left.left);
+        assert_eq!(start.height(), 500);
+
+        let top_right = Rect::from_xywh(968, 6, 260, 48);
+        let cc = place_on_edge(top_right, (360.0, 420.0), 1.0, Side::Right, work, DockEdge::Top);
+        assert_eq!(cc.top, top_right.bottom + px(GAP, 1.0));
+        assert_eq!(cc.right, top_right.right);
+        assert_eq!(cc.height(), 420);
+
+        let left_edge = Rect::from_xywh(4, 300, 72, 420);
+        let menu = place_on_edge(left_edge, (240.0, 300.0), 1.0, Side::Left, work, DockEdge::Left);
+        assert_eq!(menu.left, left_edge.right + px(GAP, 1.0));
+        assert_eq!(menu.top, left_edge.top);
     }
 }

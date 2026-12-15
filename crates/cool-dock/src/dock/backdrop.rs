@@ -142,14 +142,35 @@ impl IslandGlass {
         self.merged
     }
 
+    fn effective_effects(mut effects: GlassEffects) -> GlassEffects {
+        if super::look::acrylic() && effects.acrylic == 0.0 {
+            effects.acrylic = 1.0;
+        }
+        effects
+    }
+
     /// Updates per-corner radii, per-edge rim dissolve, and progressive clip rect on the cheap GPU path.
     pub fn set_effects(&mut self, effects: GlassEffects) {
-        if effects == self.effects {
+        let want = Self::effective_effects(effects);
+        if want == self.effects {
             return;
         }
-        self.effects = effects;
+        self.effects = want;
         if self.attached {
-            rf_win::glass::set_effects(self.hwnd, effects);
+            rf_win::glass::set_effects(self.hwnd, want);
+        }
+    }
+
+    /// Re-evaluates Acrylic shader intensity from the active theme without altering other effects.
+    pub fn refresh_theme_effects(&mut self) {
+        let mut base = self.effects;
+        base.acrylic = if super::look::acrylic() { 1.0 } else { 0.0 };
+        if base == self.effects {
+            return;
+        }
+        self.effects = base;
+        if self.attached {
+            rf_win::glass::set_effects(self.hwnd, base);
         }
     }
 
@@ -299,8 +320,10 @@ impl IslandGlass {
             self.sent_dark = dark;
             self.sent_radius = rf_win::dock::layout::radius();
             self.attached = true;
-            if self.effects != GlassEffects::default() {
-                rf_win::glass::set_effects(self.hwnd, self.effects);
+            let fx = Self::effective_effects(self.effects);
+            self.effects = fx;
+            if fx != GlassEffects::default() {
+                rf_win::glass::set_effects(self.hwnd, fx);
             }
         } else {
             let why = match rf_win::glass::state(self.hwnd) {

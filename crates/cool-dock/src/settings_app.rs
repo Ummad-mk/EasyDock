@@ -1,0 +1,651 @@
+//! Standalone Cool Dock Settings desktop app: 5 focused categories for Layout & Mode,
+//! Appearance & Theme (including Translucent), Apps Edge Panel, Top Pill (Search & Tools),
+//! and System & Behavior. Changes save to `settings.toml` and notify the running dock live.
+
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
+
+use futures::StreamExt;
+use gpui_kit::assets::IconName as L;
+use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::settings::{
+    self, AnimPref, DockAppsWhere, DockLayoutMode, DockMagnify, DockPosition, DockSearch, EdgePanelSide, Settings,
+    ThemePref,
+};
+use crate::settings_view::{
+    SliderSpec, button, card, dropdown, hg_focus, section, shell, slider_dragged, slider_for, sw,
+};
+use crate::theme::{self, Palette};
+
+pub const SETTINGS_APP: &str = "easydock-settings";
+
+fn app_logo_image() -> Option<std::sync::Arc<gpui::RenderImage>> {
+    static LOGO: std::sync::OnceLock<Option<std::sync::Arc<gpui::RenderImage>>> = std::sync::OnceLock::new();
+    LOGO.get_or_init(|| {
+        let bytes = include_bytes!("../../../assests/EasyDock.png");
+        let dyn_img = image::load_from_memory(bytes).ok()?;
+        let resized = dyn_img.resize_exact(128, 128, image::imageops::FilterType::Lanczos3);
+        let mut rgba = resized.into_rgba8();
+        for p in rgba.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        Some(std::sync::Arc::new(gpui::RenderImage::new(vec![image::Frame::new(rgba)])))
+    })
+    .clone()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    Layout,
+    Appearance,
+    EdgePanel,
+    TopPill,
+    System,
+}
+
+impl Category {
+    const ALL: [Category; 5] = [
+        Category::Layout,
+        Category::Appearance,
+        Category::EdgePanel,
+        Category::TopPill,
+        Category::System,
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Category::Layout => "Layout & Mode",
+            Category::Appearance => "Appearance & Theme",
+            Category::EdgePanel => "Apps Edge Panel",
+            Category::TopPill => "Top Pill (Search & Tools)",
+            Category::System => "System & Behavior",
+        }
+    }
+
+    fn subtitle(self) -> &'static str {
+        match self {
+            Category::Layout => "Choose Classic or Edge Panel + Top Pill, side edge, and handle dimensions.",
+            Category::Appearance => "Theme, Windows-style Translucent glass opacity, icon size, and magnification.",
+            Category::EdgePanel => "Configure apps, hover previews, places, and behavior on the Apps Edge Panel.",
+            Category::TopPill => "Configure the Top-Center Dynamic-Island pill, Search bar, and Tools/Tray.",
+            Category::System => "Dock lifecycle, Windows taskbar visibility, multi-monitor, and animations.",
+        }
+    }
+
+    fn icon(self) -> L {
+        match self {
+            Category::Layout => L::LayoutGrid,
+            Category::Appearance => L::Palette,
+            Category::EdgePanel => L::PanelRight,
+            Category::TopPill => L::Search,
+            Category::System => L::Settings,
+        }
+    }
+}
+
+pub struct SettingsAppView {
+    category: Category,
+    scroll: ScrollHandle,
+}
+
+impl SettingsAppView {
+    fn new(window: &mut Window, _cx: &mut Context<Self>) -> Self {
+        crate::look::window::apply_app_icon(window);
+        Self { category: Category::Layout, scroll: ScrollHandle::new() }
+    }
+}
+
+pub fn open_window(cx: &mut App) {
+    if let Some(handle) = cx.windows().into_iter().find_map(|h| h.downcast::<SettingsAppView>()) {
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
+        return;
+    }
+    let bounds = Bounds::centered(None, size(px(940.), px(720.)), cx);
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("EasyDock Settings".into()),
+            appears_transparent: true,
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(680.), px(500.))),
+        ..Default::default()
+    };
+    let _ = cx.open_window(opts, |window, cx| cx.new(|cx| SettingsAppView::new(window, cx)));
+}
+
+pub fn run_settings_app() {
+    crate::background::DOCK_PROCESS.store(false, Ordering::Relaxed);
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).try_init();
+    rf_win::window::set_app_id("com.easydock.app");
+
+    let (guard, mut rx) = match rf_win::single_instance::acquire_app(SETTINGS_APP, "focus") {
+        rf_win::single_instance::Role::Forwarded => return,
+        rf_win::single_instance::Role::Primary(guard) => {
+            let (tx, rx) = futures::channel::mpsc::unbounded::<String>();
+            rf_win::single_instance::serve_app(SETTINGS_APP, move |m| {
+                let _ = tx.unbounded_send(m);
+            });
+            (guard, rx)
+        }
+    };
+
+    gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
+        let _keep_guard = &guard;
+        rf_win::shell::mark_ui_thread();
+        gpui_kit::init(cx);
+
+        cx.set_global(Settings::load());
+        settings::apply_component_theme(cx);
+        settings::prewarm_icon_pack(cx);
+        theme::follow_system_accent(cx);
+
+        open_window(cx);
+
+        cx.spawn(async move |cx| {
+            while let Some(msg) = rx.next().await {
+                if msg.trim() == "focus" {
+                    let _ = cx.update(open_window);
+                }
+            }
+        })
+        .detach();
+
+        cx.set_quit_mode(gpui_kit::QuitMode::LastWindowClosed);
+    });
+}
+
+fn live_slider_row(
+    p: &Palette,
+    id: usize,
+    icon: L,
+    title: &str,
+    desc: &str,
+    value_label: String,
+    pos: u8,
+    max: u8,
+    big: u8,
+    get: Rc<dyn Fn(&App) -> u8>,
+    apply: Rc<dyn Fn(u8, &mut App)>,
+    cx: &mut App,
+) -> AnyElement {
+    let focus = hg_focus(cx, id);
+    let dragging = slider_dragged(cx, id);
+    let slider = slider_for(
+        SliderSpec { id, max, big, get, apply, release: None },
+        p,
+        pos,
+        focus,
+        dragging,
+    );
+    let control = h_flex()
+        .gap_3()
+        .items_center()
+        .child(slider)
+        .child(
+            div()
+                .w(px(62.))
+                .flex_shrink_0()
+                .text_right()
+                .text_sm()
+                .text_color(p.text_secondary)
+                .child(value_label),
+        )
+        .into_any_element();
+    card(p, icon, title, Some(desc), control)
+}
+
+fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+    match cat {
+        Category::Layout => {
+            let ep = s.dock_edge_panel;
+            let hw = (ep.handle_width.round().clamp(4.0, 24.0) - 4.0) as u8;
+            let hh = (((ep.handle_height.round().clamp(60.0, 360.0) - 60.0) / 10.0).round()) as u8;
+            let hy = (((ep.handle_offset_y.round().clamp(10.0, 90.0) - 10.0) / 5.0).round()) as u8;
+            let h_open = (ep.hover_open_ms.min(300) / 20) as u8;
+            let h_close = ((ep.hover_close_ms.clamp(100, 800) - 100) / 50) as u8;
+            vec![
+                section(p, "DOCK LAYOUT"),
+                card(
+                    p,
+                    L::LayoutGrid,
+                    "Layout Mode",
+                    Some("Switch between the Classic 3-island dock and the Edge Panel + Top-Center Pill layout."),
+                    dropdown(
+                        "sa-layout-mode",
+                        p,
+                        s.dock_layout_mode,
+                        vec![
+                            (DockLayoutMode::EdgeAndTopPill, "Edge Panel + Top Pill".into()),
+                            (DockLayoutMode::Classic, "Classic Dock".into()),
+                        ],
+                        |st, v| st.dock_layout_mode = v,
+                    ),
+                ),
+                card(
+                    p,
+                    L::PanelBottom,
+                    "Classic Dock Edge",
+                    Some("Screen edge used when Layout Mode is set to Classic Dock."),
+                    dropdown(
+                        "sa-classic-pos",
+                        p,
+                        s.dock_position,
+                        vec![(DockPosition::Bottom, "Bottom".into()), (DockPosition::Right, "Right".into())],
+                        |st, v| st.dock_position = v,
+                    ),
+                ),
+                section(p, "ANDROID-STYLE EDGE PANEL HANDLE"),
+                card(
+                    p,
+                    L::PanelRight,
+                    "Edge Panel Side",
+                    Some("Move the Apps Edge Panel handle horizontally to the Left or Right edge of the screen."),
+                    dropdown(
+                        "sa-edge-side",
+                        p,
+                        ep.side,
+                        vec![(EdgePanelSide::Left, "Left Edge".into()), (EdgePanelSide::Right, "Right Edge".into())],
+                        |st, v| st.dock_edge_panel.side = v,
+                    ),
+                ),
+                live_slider_row(
+                    p,
+                    10,
+                    L::SlidersHorizontal,
+                    "Edge Handle Width",
+                    "Thickness of the collapsed edge trigger strip (4 to 24 logical px).",
+                    format!("{} px", ep.handle_width.round() as u32),
+                    hw,
+                    20,
+                    4,
+                    Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.handle_width.round().clamp(4.0, 24.0) - 4.0) as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_width = f32::from(pos) + 4.0)),
+                    cx,
+                ),
+                live_slider_row(
+                    p,
+                    11,
+                    L::SlidersHorizontal,
+                    "Edge Handle Height",
+                    "Vertical span of the collapsed edge trigger strip (60 to 360 logical px).",
+                    format!("{} px", ep.handle_height.round() as u32),
+                    hh,
+                    30,
+                    5,
+                    Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_height.round().clamp(60.0, 360.0) - 60.0) / 10.0).round() as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_height = f32::from(pos) * 10.0 + 60.0)),
+                    cx,
+                ),
+                live_slider_row(
+                    p,
+                    12,
+                    L::SlidersHorizontal,
+                    "Vertical Position",
+                    "Vertical placement of the Edge Handle and panel along the screen edge.",
+                    format!("{}%", ep.handle_offset_y.round() as u32),
+                    hy,
+                    16,
+                    2,
+                    Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_offset_y.round().clamp(10.0, 90.0) - 10.0) / 5.0).round() as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_offset_y = f32::from(pos) * 5.0 + 10.0)),
+                    cx,
+                ),
+                live_slider_row(
+                    p,
+                    13,
+                    L::Clock,
+                    "Hover Open Delay",
+                    "How long the pointer rests on the handle before opening the Apps dock.",
+                    format!("{} ms", ep.hover_open_ms),
+                    h_open,
+                    15,
+                    5,
+                    Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.hover_open_ms.min(300) / 20) as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.hover_open_ms = u32::from(pos) * 20)),
+                    cx,
+                ),
+                live_slider_row(
+                    p,
+                    14,
+                    L::Clock,
+                    "Hover Close Delay",
+                    "Grace delay before collapsing back to the handle after the pointer leaves.",
+                    format!("{} ms", ep.hover_close_ms),
+                    h_close,
+                    14,
+                    2,
+                    Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.hover_close_ms.clamp(100, 800) - 100) / 50) as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.hover_close_ms = u32::from(pos) * 50 + 100)),
+                    cx,
+                ),
+            ]
+        }
+        Category::Appearance => {
+            let op_pos = (((s.translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round()) as u8;
+            let op_pct = (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u32;
+            let radius_opts: Vec<(u8, String)> = [0, 8, 12, 16, 20, 24, 28, 32].into_iter().map(|r| (r, format!("{r} px"))).collect();
+            vec![
+                section(p, "THEME & TRANSLUCENCY"),
+                card(
+                    p,
+                    L::Palette,
+                    "Theme",
+                    Some("Choose System, Light, Dark, Black, Translucent, or frosted Acrylic glass."),
+                    dropdown(
+                        "sa-theme",
+                        p,
+                        s.theme,
+                        vec![
+                            (ThemePref::System, "System".into()),
+                            (ThemePref::Light, "Light".into()),
+                            (ThemePref::Dark, "Dark".into()),
+                            (ThemePref::Black, "Black (OLED)".into()),
+                            (ThemePref::Translucent, "Translucent".into()),
+                            (ThemePref::Acrylic, "Acrylic".into()),
+                        ],
+                        |st, v| st.theme = v,
+                    ),
+                ),
+                live_slider_row(
+                    p,
+                    15,
+                    L::Eye,
+                    "Translucent / Acrylic Opacity",
+                    "Surface tint opacity for Translucent and Acrylic themes (15% to 85%).",
+                    format!("{op_pct}%"),
+                    op_pos,
+                    14,
+                    2,
+                    Rc::new(|cx| ((cx.global::<Settings>().translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round() as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.translucent_opacity = (f32::from(pos) * 5.0 + 15.0) / 100.0)),
+                    cx,
+                ),
+                section(p, "SCALE & GLASS"),
+                card(
+                    p,
+                    L::Maximize2,
+                    "Dock Size",
+                    Some("Scale icons, pills, and spacing from 50% to 150%."),
+                    crate::dock::size_slider::control(p, s, cx),
+                ),
+                card(
+                    p,
+                    L::Square,
+                    "Corner Roundness",
+                    Some("Corner radius of the dock pills and Edge Panel."),
+                    dropdown("sa-radius", p, s.dock_corner_radius, radius_opts, |st, v| st.dock_corner_radius = v),
+                ),
+                card(
+                    p,
+                    L::Sparkles,
+                    "Icon Magnification",
+                    Some("How much app icons grow when hovered."),
+                    dropdown(
+                        "sa-magnify",
+                        p,
+                        s.dock_magnify,
+                        vec![
+                            (DockMagnify::Off, "Off".into()),
+                            (DockMagnify::Subtle, "Subtle (1.25x)".into()),
+                            (DockMagnify::Full, "Full (1.55x)".into()),
+                        ],
+                        |st, v| st.dock_magnify = v,
+                    ),
+                ),
+                card(
+                    p,
+                    L::Sun,
+                    "Adaptive Backdrop Tone",
+                    Some("Automatically adapt foreground contrast based on what is behind the glass."),
+                    sw("sa-adaptive-tone", p, s.dock_adaptive_tone, |st, v| st.dock_adaptive_tone = v),
+                ),
+                card(
+                    p,
+                    L::Layers,
+                    "Solid Background",
+                    Some("Disable glass blur and paint a solid surface fill instead."),
+                    sw("sa-opaque", p, s.dock_opaque, |st, v| st.dock_opaque = v),
+                ),
+            ]
+        }
+        Category::EdgePanel => vec![
+            section(p, "APPS & INTERACTION"),
+            card(
+                p,
+                L::Monitor,
+                "Running Apps Across Monitors",
+                Some("Choose which monitors display running applications."),
+                dropdown(
+                    "sa-apps-where",
+                    p,
+                    s.dock_apps_where,
+                    vec![
+                        (DockAppsWhere::All, "All Docks".into()),
+                        (DockAppsWhere::Window, "Window's Monitor".into()),
+                        (DockAppsWhere::Main, "Main Monitor Shows All".into()),
+                    ],
+                    |st, v| st.dock_apps_where = v,
+                ),
+            ),
+            card(p, L::Tag, "Show App Labels", Some("Display app titles next to or under icons."), sw("sa-labels", p, s.dock_labels, |st, v| st.dock_labels = v)),
+            card(p, L::Eye, "Hover Window Previews", Some("Show live window thumbnails when resting the pointer on a running app."), sw("sa-previews", p, s.dock_hover_previews, |st, v| st.dock_hover_previews = v)),
+            card(p, L::Menu, "App Right-Click Menu", Some("Open Cool Dock's jump-list & pin menu on icon right-click."), sw("sa-app-menu", p, s.dock_app_menu, |st, v| st.dock_app_menu = v)),
+            section(p, "PLACES & ORDERING"),
+            card(p, L::Trash, "Hide Recycle Bin", Some("Remove the Recycle Bin icon from the Apps dock."), sw("sa-hide-bin", p, s.dock_hide_recycle_bin, |st, v| st.dock_hide_recycle_bin = v)),
+            card(p, L::Download, "Hide Downloads", Some("Remove the Downloads folder shortcut from the Apps dock."), sw("sa-hide-dl", p, s.dock_hide_downloads, |st, v| st.dock_hide_downloads = v)),
+            card(p, L::Minus, "Divider Before Running Apps", Some("Draw a separator between pinned and unpinned running apps."), sw("sa-run-div", p, s.dock_running_divider, |st, v| st.dock_running_divider = v)),
+            card(p, L::Lock, "Lock App Order", Some("Prevent dragging icons to reorder pinned and running apps."), sw("sa-lock-icons", p, s.dock_lock_icons, |st, v| st.dock_lock_icons = v)),
+        ],
+        Category::TopPill => {
+            let tp = s.dock_top_pill;
+            let iw = (((tp.idle_width.round().clamp(100.0, 300.0) - 100.0) / 10.0).round()) as u8;
+            let ih = (((tp.idle_height.round().clamp(24.0, 48.0) - 24.0) / 2.0).round()) as u8;
+            vec![
+                section(p, "IDLE TOP-CENTER PILL"),
+                live_slider_row(
+                    p,
+                    16,
+                    L::SlidersHorizontal,
+                    "Idle Pill Width",
+                    "Compact width of the top-center pill before hovering (100 to 300 px).",
+                    format!("{} px", tp.idle_width.round() as u32),
+                    iw,
+                    20,
+                    4,
+                    Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.idle_width.round().clamp(100.0, 300.0) - 100.0) / 10.0).round() as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.idle_width = f32::from(pos) * 10.0 + 100.0)),
+                    cx,
+                ),
+                live_slider_row(
+                    p,
+                    17,
+                    L::SlidersHorizontal,
+                    "Idle Pill Height",
+                    "Compact height of the top-center pill before hovering (24 to 48 px).",
+                    format!("{} px", tp.idle_height.round() as u32),
+                    ih,
+                    12,
+                    2,
+                    Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.idle_height.round().clamp(24.0, 48.0) - 24.0) / 2.0).round() as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.idle_height = f32::from(pos) * 2.0 + 24.0)),
+                    cx,
+                ),
+                card(p, L::Clock, "Show Clock in Idle Pill", Some("Display compact time inside the unhovered top-center pill."), sw("sa-idle-clock", p, tp.show_clock_in_idle, |st, v| st.dock_top_pill.show_clock_in_idle = v)),
+                card(p, L::Bell, "Show Notification Dot in Idle Pill", Some("Highlight unread notifications with a dot in the idle pill."), sw("sa-idle-dot", p, tp.show_notif_dot_in_idle, |st, v| st.dock_top_pill.show_notif_dot_in_idle = v)),
+                section(p, "SEARCH & TOOLS COMPONENTS"),
+                card(
+                    p,
+                    L::Search,
+                    "Search Bar Mode",
+                    Some("Show a full search field, a compact search icon, or hide search."),
+                    dropdown(
+                        "sa-search-mode",
+                        p,
+                        s.dock_search,
+                        vec![
+                            (DockSearch::Field, "Search Field".into()),
+                            (DockSearch::Icon, "Icon Only".into()),
+                            (DockSearch::Hidden, "Hidden".into()),
+                        ],
+                        |st, v| st.dock_search = v,
+                    ),
+                ),
+                card(p, L::LayoutGrid, "EasyDock Start Menu", Some("Use EasyDock's Start & Search flyout instead of Windows Start."), sw("sa-own-start", p, s.dock_own_start, |st, v| st.dock_own_start = v)),
+                card(p, L::SlidersHorizontal, "EasyDock Control Centre", Some("Use EasyDock's Wi-Fi, Volume, and Brightness flyout."), sw("sa-own-cc", p, s.dock_own_control_centre, |st, v| st.dock_own_control_centre = v)),
+                card(p, L::Calendar, "EasyDock Calendar", Some("Open EasyDock's calendar flyout when clicking the clock."), sw("sa-own-cal", p, s.dock_own_calendar, |st, v| st.dock_own_calendar = v)),
+                card(p, L::Bell, "EasyDock Notifications", Some("Open EasyDock's notification panel from the bell icon."), sw("sa-own-notif", p, s.dock_own_notifications, |st, v| st.dock_own_notifications = v)),
+                card(p, L::Clock, "Show Seconds on Clock", Some("Include seconds in the expanded Tools clock."), sw("sa-clock-sec", p, s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v)),
+                card(p, L::BatteryCharging, "Show Battery Percentage", Some("Show numeric battery percentage next to the battery icon."), sw("sa-batt-pct", p, s.dock_battery_level, |st, v| st.dock_battery_level = v)),
+                card(p, L::ChevronUp, "Compact System Tray", Some("Move extra tray icons into the overflow flyout."), sw("sa-tray-compact", p, s.dock_tray_compact, |st, v| st.dock_tray_compact = v)),
+                card(p, L::Rows2, "Two-Row System Tray", Some("Stack tray icons across two compact rows."), sw("sa-tray-2row", p, s.dock_tray_two_rows, |st, v| st.dock_tray_two_rows = v)),
+            ]
+        }
+        Category::System => vec![
+            section(p, "DOCK LIFECYCLE"),
+            card(p, L::Power, "Enable EasyDock", Some("Start or stop the EasyDock overlay process."), sw("sa-dock-enabled", p, s.dock_enabled, |st, v| st.dock_enabled = v)),
+            card(p, L::EyeOff, "Hide Windows Taskbar", Some("Hide the built-in Windows taskbar while EasyDock is running."), sw("sa-hide-tb", p, s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)),
+            card(p, L::Monitor, "Show on All Monitors", Some("Display EasyDock across every connected monitor."), sw("sa-all-mons", p, s.dock_all_monitors, |st, v| st.dock_all_monitors = v)),
+            section(p, "CLASSIC BEHAVIOUR & ANIMATIONS"),
+            card(p, L::ArrowDownToLine, "Auto-Hide (Classic Mode)", Some("Automatically tuck the classic dock away when idle."), sw("sa-autohide", p, s.dock_autohide, |st, v| st.dock_autohide = v)),
+            card(p, L::Maximize, "Reserve Screen Space (Classic Mode)", Some("Keep maximized windows from overlapping the classic dock."), sw("sa-reserve", p, s.dock_reserve, |st, v| st.dock_reserve = v)),
+            card(
+                p,
+                L::Zap,
+                "Animations",
+                Some("Control transition and hover motion."),
+                dropdown(
+                    "sa-anim",
+                    p,
+                    s.animations,
+                    vec![(AnimPref::System, "System".into()), (AnimPref::On, "On".into()), (AnimPref::Off, "Off".into())],
+                    |st, v| st.animations = v,
+                ),
+            ),
+            section(p, "RESET"),
+            shell(p)
+                .child(crate::settings_view::card_body(
+                    p,
+                    L::RotateCcw,
+                    "Reset EasyDock Settings".into(),
+                    Some("Restore layout mode, Edge Panel dimensions, Top Pill, and opacity settings to defaults.".into()),
+                    Some(button("sa-reset-defaults", p, "Reset Defaults", |_, cx| {
+                        settings::update(cx, |st| {
+                            st.dock_layout_mode = DockLayoutMode::default();
+                            st.dock_position = DockPosition::default();
+                            st.dock_edge_panel = Default::default();
+                            st.dock_top_pill = Default::default();
+                            st.translucent_opacity = 0.38;
+                        });
+                    })),
+                ))
+                .into_any_element(),
+        ],
+    }
+}
+
+impl Render for SettingsAppView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::for_window(window);
+        let s = cx.global::<Settings>().clone();
+        let active = self.category;
+        let items = build_category(active, &p, &s, cx);
+
+        let nav = Category::ALL.into_iter().map(|cat| {
+            let selected = cat == active;
+            h_flex()
+                .id(("sa-nav", cat as usize))
+                .w_full()
+                .h(px(36.))
+                .px_3()
+                .gap_3()
+                .items_center()
+                .rounded(theme::RADIUS_SM)
+                .cursor_pointer()
+                .when(selected, |d| d.bg(p.selection).border_1().border_color(p.selection_border))
+                .when(!selected, |d| d.hover(|st| st.bg(p.hover)))
+                .child(Icon::new(cat.icon()).size(px(16.)).text_color(if selected { p.accent } else { p.text_secondary }))
+                .child(div().text_sm().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(cat.title()))
+                .on_click(cx.listener(move |me, _, _, cx| {
+                    me.category = cat;
+                    me.scroll.scroll_to_item(0);
+                    cx.notify();
+                }))
+        });
+
+        let logo_small = app_logo_image().map(|im| gpui_kit::img(im).size(px(18.)).rounded(px(4.)).into_any_element());
+        let logo_hero = app_logo_image().map(|im| gpui_kit::img(im).size(px(34.)).rounded(px(8.)).into_any_element());
+
+        v_flex()
+            .size_full()
+            .bg(p.window_bg)
+            .text_color(p.text)
+            .child(
+                TitleBar::new().child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .children(logo_small.or_else(|| Some(Icon::new(L::PanelBottom).size(px(14.)).text_color(p.accent).into_any_element())))
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("EasyDock Settings")),
+                ),
+            )
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        v_flex()
+                            .w(px(236.))
+                            .h_full()
+                            .flex_shrink_0()
+                            .p_3()
+                            .gap_1()
+                            .bg(p.sidebar_bg)
+                            .border_r_1()
+                            .border_color(p.divider)
+                            .child(
+                                h_flex()
+                                    .px_2()
+                                    .pt_1()
+                                    .pb_3()
+                                    .gap_3()
+                                    .items_center()
+                                    .children(logo_hero)
+                                    .child(
+                                        v_flex()
+                                            .gap_0p5()
+                                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyDock"))
+                                            .child(div().text_xs().text_color(p.text_secondary).child(format!("v{}", env!("CARGO_PKG_VERSION")))),
+                                    ),
+                            )
+                            .children(nav),
+                    )
+                    .child(
+                        div()
+                            .id("sa-content-scroll")
+                            .flex_1()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .px_7()
+                            .py_5()
+                            .child(
+                                v_flex()
+                                    .max_w(px(740.))
+                                    .gap_3()
+                                    .child(
+                                        v_flex()
+                                            .pb_2()
+                                            .gap_1()
+                                            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(active.title()))
+                                            .child(div().text_sm().text_color(p.text_secondary).child(active.subtitle())),
+                                    )
+                                    .children(items),
+                            ),
+                    ),
+            )
+    }
+}

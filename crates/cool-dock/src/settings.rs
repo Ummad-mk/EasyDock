@@ -19,6 +19,10 @@ pub enum ThemePref {
     /// Pure black for OLED screens: black surfaces, white text, no see-through material (issue 45: "A true black background
     /// (#000000). Pure white text (#FFFFFF)").
     Black,
+    /// Windows Translucent Taskbar style: frosted see-through surfaces with adaptive contrast.
+    Translucent,
+    /// Frosted Acrylic blur with micro-grain texture for dock, Top Pill, and flyout panels.
+    Acrylic,
 }
 
 impl ThemePref {
@@ -29,6 +33,8 @@ impl ThemePref {
             ThemePref::Light => "light",
             ThemePref::Dark => "dark",
             ThemePref::Black => "black",
+            ThemePref::Translucent => "translucent",
+            ThemePref::Acrylic => "acrylic",
         }
     }
 }
@@ -279,6 +285,83 @@ impl DockPosition {
             Self::Right => rf_win::dock::layout::DockEdge::Right,
         }
     }
+}
+
+/// Top-level dock layout: the classic bottom/right 3-island dock or the split Edge Panel + Top-Center Pill mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockLayoutMode {
+    #[default]
+    Classic,
+    EdgeAndTopPill,
+}
+
+/// Which vertical screen edge hosts the Android-inspired Apps Edge Panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgePanelSide {
+    Left,
+    #[default]
+    Right,
+}
+
+/// Configuration for the Apps Edge Panel (collapsed edge handle + hover-to-open timing).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EdgePanelSettings {
+    pub side: EdgePanelSide,
+    /// Collapsed edge handle thickness in logical px.
+    pub handle_width: f32,
+    /// Collapsed edge handle length in logical px.
+    pub handle_height: f32,
+    /// Vertical center position along the screen edge in percent (0.0..=100.0).
+    pub handle_offset_y: f32,
+    /// Delay before hovering the handle opens the Apps dock (ms).
+    pub hover_open_ms: u32,
+    /// Delay before leaving the Apps dock collapses it back to the handle (ms).
+    pub hover_close_ms: u32,
+}
+
+impl Default for EdgePanelSettings {
+    fn default() -> Self {
+        Self {
+            side: EdgePanelSide::Right,
+            handle_width: 6.0,
+            handle_height: 140.0,
+            handle_offset_y: 50.0,
+            hover_open_ms: 80,
+            hover_close_ms: 260,
+        }
+    }
+}
+
+/// Configuration for the Top-Center Dynamic-Island-style hover pill (Search + Tools).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TopPillSettings {
+    /// Idle pill width in logical px.
+    pub idle_width: f32,
+    /// Idle pill height in logical px.
+    pub idle_height: f32,
+    /// Show compact clock in the idle top pill.
+    pub show_clock_in_idle: bool,
+    /// Show notification dot/count in the idle top pill.
+    pub show_notif_dot_in_idle: bool,
+}
+
+impl Default for TopPillSettings {
+    fn default() -> Self {
+        Self {
+            idle_width: 160.0,
+            idle_height: 32.0,
+            show_clock_in_idle: true,
+            show_notif_dot_in_idle: true,
+        }
+    }
+}
+
+fn default_translucent_opacity() -> f32 {
+    0.38
 }
 
 /// Settings -> Dock: which dock shows which running app when there is a dock on every monitor.
@@ -1443,6 +1526,15 @@ pub struct Settings {
     pub dock_backdrop_always: bool,
     /// Place the dock on the bottom or right edge.
     pub dock_position: DockPosition,
+    /// Layout mode: classic 3-island dock or split Edge Panel + Top-Center Pill.
+    pub dock_layout_mode: DockLayoutMode,
+    /// Settings for the Apps Edge Panel when `dock_layout_mode == DockLayoutMode::EdgeAndTopPill`.
+    pub dock_edge_panel: EdgePanelSettings,
+    /// Settings for the Top-Center hover pill (Search + Tools) when `dock_layout_mode == DockLayoutMode::EdgeAndTopPill`.
+    pub dock_top_pill: TopPillSettings,
+    /// Surface opacity for `ThemePref::Translucent` (0.15..=0.85).
+    #[serde(default = "default_translucent_opacity")]
+    pub translucent_opacity: f32,
     /// The city the dock's weather is for. Empty: no weather and no network request.
     pub dock_weather_city: String,
     /// The dock's weather is for the PC's approximate position from Windows' location service (off by default). The order: the position
@@ -1991,6 +2083,10 @@ impl Default for Settings {
             dock_maximized_backdrop: DockMaximizedBackdrop::Off,
             dock_backdrop_always: false,
             dock_position: DockPosition::Bottom,
+            dock_layout_mode: DockLayoutMode::Classic,
+            dock_edge_panel: EdgePanelSettings::default(),
+            dock_top_pill: TopPillSettings::default(),
+            translucent_opacity: default_translucent_opacity(),
             dock_weather_city: String::new(),
             dock_weather_location: false,
             dock_own_start: true,
@@ -2086,6 +2182,7 @@ impl Global for Settings {}
 pub const HG_DEFAULT: [u8; 5] = [52, 50, 67, 62, 50];
 
 static THEME: AtomicU8 = AtomicU8::new(0);
+static TRANSLUCENT_OPACITY_PCT: AtomicU8 = AtomicU8::new(38);
 static WINDOWS_FILE_EXPLORER_THEME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static COMPACT_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static COMPACT_ITEMS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -2230,8 +2327,15 @@ pub fn theme_override() -> ThemePref {
         1 => ThemePref::Light,
         2 => ThemePref::Dark,
         3 => ThemePref::Black,
+        4 => ThemePref::Translucent,
+        5 => ThemePref::Acrylic,
         _ => ThemePref::System,
     }
+}
+
+/// Surface opacity for `ThemePref::Translucent`, clamped to `[0.15, 0.85]`.
+pub fn translucent_opacity() -> f32 {
+    (TRANSLUCENT_OPACITY_PCT.load(Ordering::Relaxed) as f32 / 100.0).clamp(0.15, 0.85)
 }
 
 /// Read by the window palette without needing an `App`.
@@ -2277,7 +2381,7 @@ fn compute_effective_dark() -> bool {
     match theme_override() {
         ThemePref::Light => false,
         ThemePref::Dark | ThemePref::Black => true,
-        ThemePref::System => rf_win::accent::system_is_dark(),
+        ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => rf_win::accent::system_is_dark(),
     }
 }
 
@@ -2626,7 +2730,7 @@ impl Settings {
         });
         rf_win::embedded_thumb::set_enabled(self.own_thumbnails);
         let wanted_dark = match self.theme {
-            ThemePref::System => None,
+            ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => None,
             ThemePref::Light => Some(false),
             ThemePref::Dark | ThemePref::Black => Some(true),
         };
@@ -2641,9 +2745,13 @@ impl Settings {
                 ThemePref::Light => 1,
                 ThemePref::Dark => 2,
                 ThemePref::Black => 3,
+                ThemePref::Translucent => 4,
+                ThemePref::Acrylic => 5,
             },
             Ordering::Relaxed,
         );
+        let opacity_pct = (self.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u8;
+        TRANSLUCENT_OPACITY_PCT.store(opacity_pct, Ordering::Relaxed);
         set_effective_dark(compute_effective_dark());
         ICON_THEME.store(match self.icon_theme {
             IconThemePref::Freedesktop => 2,
@@ -2684,7 +2792,7 @@ static BASELINE: crate::settings_merge::BaselineCell = parking_lot::Mutex::new(N
 /// follow as our palette does: their colours were set once, by [`apply_component_theme`] at start, and a hover tooltip kept the
 /// old background under the new text (issue 954).
 pub fn follow_system_appearance(cx: &mut App) {
-    if matches!(cx.global::<Settings>().theme, ThemePref::System) {
+    if matches!(cx.global::<Settings>().theme, ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic) {
         apply_component_theme(cx);
     }
 }
@@ -2695,7 +2803,7 @@ pub fn apply_component_theme(cx: &mut App) {
     match cx.global::<Settings>().theme {
         ThemePref::Light => Theme::change(ThemeMode::Light, None, cx),
         ThemePref::Dark | ThemePref::Black => Theme::change(ThemeMode::Dark, None, cx),
-        ThemePref::System => Theme::sync_system_appearance(None, cx),
+        ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => Theme::sync_system_appearance(None, cx),
     }
     // The component root paints the theme background under every window; keep it clear so
     // the Mica backdrop shows through (our own surfaces bring their own fills).
@@ -3631,5 +3739,57 @@ dock_own_notifications = 3
         let custom = Settings { hide_shortcut_extensions: true, ..Default::default() };
         let text = toml::to_string_pretty(&custom).unwrap();
         assert!(Settings::parse_lenient(&text).unwrap().hide_shortcut_extensions);
+    }
+
+    #[test]
+    fn phase2_layout_and_translucent_theme_default_and_round_trip() {
+        let defaults = Settings::default();
+        assert_eq!(defaults.dock_layout_mode, super::DockLayoutMode::Classic);
+        assert_eq!(defaults.dock_edge_panel.side, super::EdgePanelSide::Right);
+        assert_eq!(defaults.dock_edge_panel.handle_width, 6.0);
+        assert_eq!(defaults.dock_edge_panel.handle_height, 140.0);
+        assert_eq!(defaults.dock_top_pill.idle_width, 160.0);
+        assert_eq!(defaults.dock_top_pill.idle_height, 32.0);
+        assert!((defaults.translucent_opacity - 0.38).abs() < 1e-5);
+        assert_eq!(super::ThemePref::Translucent.code(), "translucent");
+        assert_eq!(super::ThemePref::Acrylic.code(), "acrylic");
+
+        // Older settings files without the new keys should load with defaults.
+        let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();
+        assert_eq!(older.dock_layout_mode, super::DockLayoutMode::Classic);
+        assert_eq!(older.dock_edge_panel, super::EdgePanelSettings::default());
+        assert_eq!(older.dock_top_pill, super::TopPillSettings::default());
+        assert!((older.translucent_opacity - 0.38).abs() < 1e-5);
+
+        let custom = Settings {
+            theme: super::ThemePref::Translucent,
+            translucent_opacity: 0.45,
+            dock_layout_mode: super::DockLayoutMode::EdgeAndTopPill,
+            dock_edge_panel: super::EdgePanelSettings {
+                side: super::EdgePanelSide::Left,
+                handle_width: 10.0,
+                handle_height: 220.0,
+                handle_offset_y: 40.0,
+                hover_open_ms: 60,
+                hover_close_ms: 300,
+            },
+            dock_top_pill: super::TopPillSettings {
+                idle_width: 180.0,
+                idle_height: 30.0,
+                show_clock_in_idle: false,
+                show_notif_dot_in_idle: true,
+            },
+            ..Default::default()
+        };
+        let text = toml::to_string_pretty(&custom).unwrap();
+        let parsed = Settings::parse_lenient(&text).unwrap();
+        assert_eq!(parsed.theme, super::ThemePref::Translucent);
+        assert!((parsed.translucent_opacity - 0.45).abs() < 1e-5);
+        assert_eq!(parsed.dock_layout_mode, super::DockLayoutMode::EdgeAndTopPill);
+        assert_eq!(parsed.dock_edge_panel.side, super::EdgePanelSide::Left);
+        assert_eq!(parsed.dock_edge_panel.handle_width, 10.0);
+        assert_eq!(parsed.dock_edge_panel.handle_height, 220.0);
+        assert_eq!(parsed.dock_top_pill.idle_width, 180.0);
+        assert!(!parsed.dock_top_pill.show_clock_in_idle);
     }
 }
