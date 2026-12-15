@@ -9,6 +9,10 @@ publish.workspace = true
 name = "EasyDock"
 path = "src/main.rs"
 
+[[bin]]
+name = "EasyDockHub"
+path = "src/hub_bin.rs"
+
 [dependencies]
 rf-core.workspace = true
 rf-win.workspace = true

@@ -20,7 +20,7 @@ use crate::settings_view::{
 };
 use crate::theme::{self, Palette};
 
-pub const SETTINGS_APP: &str = "easydock-settings";
+pub const SETTINGS_APP: &str = "easydock-hub";
 
 fn app_logo_image() -> Option<std::sync::Arc<gpui::RenderImage>> {
     static LOGO: std::sync::OnceLock<Option<std::sync::Arc<gpui::RenderImage>>> = std::sync::OnceLock::new();
@@ -107,7 +107,7 @@ pub fn open_window(cx: &mut App) {
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("EasyDock Settings".into()),
+            title: Some("EasyDock Hub".into()),
             appears_transparent: true,
             ..Default::default()
         }),
@@ -589,7 +589,7 @@ impl Render for SettingsAppView {
                         .gap_2()
                         .items_center()
                         .children(logo_small.or_else(|| Some(Icon::new(L::PanelBottom).size(px(14.)).text_color(p.accent).into_any_element())))
-                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("EasyDock Settings")),
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("EasyDock Hub")),
                 ),
             )
             .child(
@@ -617,11 +617,33 @@ impl Render for SettingsAppView {
                                     .child(
                                         v_flex()
                                             .gap_0p5()
-                                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyDock"))
+                                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyDock Hub"))
                                             .child(div().text_xs().text_color(p.text_secondary).child(format!("v{}", env!("CARGO_PKG_VERSION")))),
                                     ),
                             )
-                            .children(nav),
+                            .children(nav)
+                            .child(div().flex_1())
+                            .child(
+                                div().pt_2().border_t_1().border_color(p.divider).child(
+                                    h_flex()
+                                        .id("sa-launch-dock")
+                                        .w_full()
+                                        .h(px(34.))
+                                        .px_3()
+                                        .gap_2()
+                                        .items_center()
+                                        .rounded(theme::RADIUS_SM)
+                                        .bg(p.hover)
+                                        .hover(|st| st.bg(p.pressed))
+                                        .cursor_pointer()
+                                        .child(Icon::new(L::Power).size(px(14.)).text_color(p.accent))
+                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Launch / Restart Dock"))
+                                        .on_click(|_, _, cx| {
+                                            settings::update(cx, |st| st.dock_enabled = true);
+                                            crate::dock::control::launch_or_restart_dock();
+                                        }),
+                                ),
+                            ),
                     )
                     .child(
                         div()

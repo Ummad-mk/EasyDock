@@ -20,7 +20,7 @@
 
 ## Overview
 
-**EasyDock** (`EasyDock.exe`) replaces or augments the standard Windows taskbar with a single lightweight native executable powered by **GPUI**, **Direct3D 11**, and **DirectComposition**. It combines floating refractive glass islands, an Android-inspired **Apps Edge Panel**, a **Unified Top-Center Dynamic-Island Pill**, and an integrated **Settings** desktop interface in one binary.
+**EasyDock** ships two native executables (`EasyDock.exe` and the companion **EasyDock Hub** `EasyDockHub.exe`) powered by **GPUI**, **Direct3D 11**, and **DirectComposition**. It combines floating refractive glass islands, an Android-inspired **Apps Edge Panel**, a **Unified Top-Center Dynamic-Island Pill**, and the dedicated **EasyDock Hub** desktop settings experience.
 
 ---
 
@@ -45,12 +45,13 @@
   - Custom **Start & Search**, **Control Centre** (Wi-Fi, Bluetooth, Ethernet, Battery, Audio output devices, Brightness & Quick Toggles), **Calendar**, and **Notification Centre**.
   - Self-hosted taskbar guard (`--beside-guard`) hides the native Windows taskbar cleanly while active and restores work areas reliably on exit.
 
-- **Single-Executable Settings Access (`EasyDock Settings`)**
-  - Merged directly inside `EasyDock.exe` with live TOML config reload (`settings.toml`):
-    - **Right-click** anywhere on the **Top Pill** (idle or expanded) or **Edge Panel / Edge Handle** → **EasyDock Settings**
-    - **Right-click** the **Start** logo (`Win+X` menu) → **EasyDock Settings**
+- **EasyDock Hub (`EasyDockHub.exe`)**
+  - Dedicated desktop control & settings hub with live TOML synchronization (`settings.toml`) and one-click dock launch/restart:
+    - Launch **`EasyDockHub.exe`** directly
+    - **Right-click** anywhere on the **Top Pill** (idle or expanded) or **Edge Panel / Edge Handle** → **EasyDock Hub**
+    - **Right-click** the **Start** logo (`Win+X` menu) → **EasyDock Hub**
     - Click the sliders icon in the **Start** menu footer
-    - Launch via CLI: `EasyDock.exe --settings`
+    - Launch via CLI: `EasyDock.exe --hub` or `EasyDock.exe --settings`
 
 ---
 
@@ -72,13 +73,14 @@
 - Windows 10 or Windows 11 (x64)
 - [Rust toolchain](https://rustup.rs/) (Edition 2024) with MSVC build tools (`x86_64-pc-windows-msvc`)
 
-### Build Release Executable
+### Build Release Executables
 ```powershell
-cargo build --release --bin EasyDock
+cargo build --release --bin EasyDock --bin EasyDockHub
 ```
-The compiled executable is output to:
+The compiled executables are output to:
 ```text
 target/release/EasyDock.exe
+target/release/EasyDockHub.exe
 ```
 
 ### Run Unit Tests

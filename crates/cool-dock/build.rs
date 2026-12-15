@@ -23,7 +23,7 @@ fn locales() {
 }
 
 #[cfg(windows)]
-fn app_resources() {
+fn emit_bin_rc(bin: &str, product: &str, description: &str, filename: &str) {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let ico = manifest_dir.join("..").join("..").join("assests").join("EasyDock.ico");
     println!("cargo:rerun-if-changed={}", ico.display());
@@ -41,13 +41,29 @@ fn app_resources() {
     };
 
     let rc = format!(
-        "{ico_line}1 VERSIONINFO\nFILEVERSION {commas}\nPRODUCTVERSION {commas}\nFILEOS 0x40004\nFILETYPE 0x1\nBEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n      VALUE \"CompanyName\", \"EasyDock\"\n      VALUE \"FileDescription\", \"EasyDock — Modern Dock & Dynamic Island for Windows\"\n      VALUE \"ProductName\", \"EasyDock\"\n      VALUE \"FileVersion\", \"{ver}\"\n      VALUE \"ProductVersion\", \"{ver}\"\n      VALUE \"OriginalFilename\", \"EasyDock.exe\"\n      VALUE \"LegalCopyright\", \"MIT License\"\n    END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x0409, 0x04B0\n  END\nEND\n"
+        "{ico_line}1 VERSIONINFO\nFILEVERSION {commas}\nPRODUCTVERSION {commas}\nFILEOS 0x40004\nFILETYPE 0x1\nBEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n      VALUE \"CompanyName\", \"EasyDock\"\n      VALUE \"FileDescription\", \"{description}\"\n      VALUE \"ProductName\", \"{product}\"\n      VALUE \"FileVersion\", \"{ver}\"\n      VALUE \"ProductVersion\", \"{ver}\"\n      VALUE \"OriginalFilename\", \"{filename}\"\n      VALUE \"LegalCopyright\", \"MIT License\"\n    END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x0409, 0x04B0\n  END\nEND\n"
     );
-    let rc_path = out.join("easydock.rc");
-    std::fs::write(&rc_path, rc).expect("write easydock.rc");
-    embed_resource::compile_for(&rc_path, ["EasyDock"], embed_resource::NONE)
+    let rc_path = out.join(format!("{bin}.rc"));
+    std::fs::write(&rc_path, rc).expect("write rc");
+    embed_resource::compile_for(&rc_path, [bin], embed_resource::NONE)
         .manifest_optional()
-        .expect("embed EasyDock icon and version resource");
+        .expect("embed binary resources");
+}
+
+#[cfg(windows)]
+fn app_resources() {
+    emit_bin_rc(
+        "EasyDock",
+        "EasyDock",
+        "EasyDock — Modern Dock & Dynamic Island for Windows",
+        "EasyDock.exe",
+    );
+    emit_bin_rc(
+        "EasyDockHub",
+        "EasyDock Hub",
+        "EasyDock Hub — Settings & Control Center",
+        "EasyDockHub.exe",
+    );
 }
 
 fn main() {
