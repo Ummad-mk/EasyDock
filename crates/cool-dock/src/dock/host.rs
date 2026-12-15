@@ -126,6 +126,10 @@ pub struct Prefs {
     pub edge_panel: crate::settings::EdgePanelSettings,
     /// Top-Center Dynamic-Island pill settings.
     pub top_pill: crate::settings::TopPillSettings,
+    /// Theme preference (`Acrylic` turns on frosted blur across islands and pill).
+    pub theme: crate::settings::ThemePref,
+    /// Translucent/Acrylic opacity percent (`15..=85`).
+    pub opacity_pct: u8,
 }
 
 impl Prefs {
@@ -154,6 +158,8 @@ impl Prefs {
             layout_mode: s.dock_layout_mode,
             edge_panel: s.dock_edge_panel,
             top_pill: s.dock_top_pill,
+            theme: s.theme,
+            opacity_pct: (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u8,
         }
     }
 
@@ -188,6 +194,7 @@ pub struct Changes {
     pub search: bool,
     pub autohide: bool,
     pub opaque: bool,
+    pub theme_fx: bool,
 }
 
 pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
@@ -205,6 +212,7 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
         search: old.search != new.search || old.start_main_only != new.start_main_only || old.position != new.position || split,
         autohide: old.autohide != new.autohide || split,
         opaque: old.opaque != new.opaque,
+        theme_fx: old.theme != new.theme || old.opacity_pct != new.opacity_pct,
     }
 }
 
@@ -2385,6 +2393,20 @@ fn wake_glass_poll(cx: &mut App) {
 /// The glass changes first and the windows are asked to paint after it, so `frame_palette` never paints the stale opposite state
 /// (PR 1423); both from a task of the message loop, as every glass call here is made (see the module docs: letting go of the glass
 /// engine and attaching it again restyle the window, and inside an update of the app GPUI could not take the messages that brings).
+fn apply_theme_effects(cx: &mut App) {
+    let Some(host) = cx.try_global::<Host>() else { return };
+    let on = host.prefs.theme == crate::settings::ThemePref::Acrylic;
+    super::look::set_acrylic(on);
+    let glasses: Vec<Rc<RefCell<IslandGlass>>> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| p.glass.clone())).collect();
+    cx.spawn(async move |cx| {
+        for g in glasses {
+            g.borrow_mut().refresh_theme_effects();
+        }
+        let _ = cx.update(crate::shell::cover::refresh_dock_windows);
+    })
+    .detach();
+}
+
 fn apply_opaque(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
     let on = host.prefs.opaque;
@@ -2608,6 +2630,9 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     }
     if ch.opaque {
         apply_opaque(cx);
+    }
+    if ch.theme_fx {
+        apply_theme_effects(cx);
     }
     if ch.city
         && let Some(left) = left
@@ -2867,6 +2892,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let prefs = Prefs::of(cx.global::<Settings>());
     // (before the islands are made: each glass takes the switch when it is made)
     super::look::set_plain(prefs.opaque);
+    super::look::set_acrylic(prefs.theme == crate::settings::ThemePref::Acrylic);
     super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);
     // the published calendar's events (`cal_feed.rs`): the cached copy at once, the network in the background
     super::cal_feed::sync(&cx.global::<Settings>().dock_calendar_url);

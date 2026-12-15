@@ -19,8 +19,10 @@ pub enum ThemePref {
     /// Pure black for OLED screens: black surfaces, white text, no see-through material (issue 45: "A true black background
     /// (#000000). Pure white text (#FFFFFF)").
     Black,
-    /// Windows Translucent Taskbar / Acrylic style: frosted see-through surfaces with adaptive contrast.
+    /// Windows Translucent Taskbar style: frosted see-through surfaces with adaptive contrast.
     Translucent,
+    /// Frosted Acrylic blur with micro-grain texture for dock, Top Pill, and flyout panels.
+    Acrylic,
 }
 
 impl ThemePref {
@@ -32,6 +34,7 @@ impl ThemePref {
             ThemePref::Dark => "dark",
             ThemePref::Black => "black",
             ThemePref::Translucent => "translucent",
+            ThemePref::Acrylic => "acrylic",
         }
     }
 }
@@ -2325,6 +2328,7 @@ pub fn theme_override() -> ThemePref {
         2 => ThemePref::Dark,
         3 => ThemePref::Black,
         4 => ThemePref::Translucent,
+        5 => ThemePref::Acrylic,
         _ => ThemePref::System,
     }
 }
@@ -2377,7 +2381,7 @@ fn compute_effective_dark() -> bool {
     match theme_override() {
         ThemePref::Light => false,
         ThemePref::Dark | ThemePref::Black => true,
-        ThemePref::System | ThemePref::Translucent => rf_win::accent::system_is_dark(),
+        ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => rf_win::accent::system_is_dark(),
     }
 }
 
@@ -2726,7 +2730,7 @@ impl Settings {
         });
         rf_win::embedded_thumb::set_enabled(self.own_thumbnails);
         let wanted_dark = match self.theme {
-            ThemePref::System | ThemePref::Translucent => None,
+            ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => None,
             ThemePref::Light => Some(false),
             ThemePref::Dark | ThemePref::Black => Some(true),
         };
@@ -2742,6 +2746,7 @@ impl Settings {
                 ThemePref::Dark => 2,
                 ThemePref::Black => 3,
                 ThemePref::Translucent => 4,
+                ThemePref::Acrylic => 5,
             },
             Ordering::Relaxed,
         );
@@ -2787,7 +2792,7 @@ static BASELINE: crate::settings_merge::BaselineCell = parking_lot::Mutex::new(N
 /// follow as our palette does: their colours were set once, by [`apply_component_theme`] at start, and a hover tooltip kept the
 /// old background under the new text (issue 954).
 pub fn follow_system_appearance(cx: &mut App) {
-    if matches!(cx.global::<Settings>().theme, ThemePref::System | ThemePref::Translucent) {
+    if matches!(cx.global::<Settings>().theme, ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic) {
         apply_component_theme(cx);
     }
 }
@@ -2798,7 +2803,7 @@ pub fn apply_component_theme(cx: &mut App) {
     match cx.global::<Settings>().theme {
         ThemePref::Light => Theme::change(ThemeMode::Light, None, cx),
         ThemePref::Dark | ThemePref::Black => Theme::change(ThemeMode::Dark, None, cx),
-        ThemePref::System | ThemePref::Translucent => Theme::sync_system_appearance(None, cx),
+        ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => Theme::sync_system_appearance(None, cx),
     }
     // The component root paints the theme background under every window; keep it clear so
     // the Mica backdrop shows through (our own surfaces bring their own fills).
@@ -3747,6 +3752,7 @@ dock_own_notifications = 3
         assert_eq!(defaults.dock_top_pill.idle_height, 32.0);
         assert!((defaults.translucent_opacity - 0.38).abs() < 1e-5);
         assert_eq!(super::ThemePref::Translucent.code(), "translucent");
+        assert_eq!(super::ThemePref::Acrylic.code(), "acrylic");
 
         // Older settings files without the new keys should load with defaults.
         let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();

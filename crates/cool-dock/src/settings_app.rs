@@ -318,7 +318,7 @@ fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec
                     p,
                     L::Palette,
                     "Theme",
-                    Some("Choose System, Light, Dark, Black, or the Windows-style Translucent theme."),
+                    Some("Choose System, Light, Dark, Black, Translucent, or frosted Acrylic glass."),
                     dropdown(
                         "sa-theme",
                         p,
@@ -329,6 +329,7 @@ fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec
                             (ThemePref::Dark, "Dark".into()),
                             (ThemePref::Black, "Black (OLED)".into()),
                             (ThemePref::Translucent, "Translucent".into()),
+                            (ThemePref::Acrylic, "Acrylic".into()),
                         ],
                         |st, v| st.theme = v,
                     ),
@@ -337,8 +338,8 @@ fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec
                     p,
                     15,
                     L::Eye,
-                    "Translucent Opacity",
-                    "Surface tint opacity when using the Translucent theme (15% to 85%).",
+                    "Translucent / Acrylic Opacity",
+                    "Surface tint opacity for Translucent and Acrylic themes (15% to 85%).",
                     format!("{op_pct}%"),
                     op_pos,
                     14,
@@ -477,10 +478,10 @@ fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec
                         |st, v| st.dock_search = v,
                     ),
                 ),
-                card(p, L::LayoutGrid, "Cool Dock Start Menu", Some("Use Cool Dock's Start & Search flyout instead of Windows Start."), sw("sa-own-start", p, s.dock_own_start, |st, v| st.dock_own_start = v)),
-                card(p, L::SlidersHorizontal, "Cool Dock Control Centre", Some("Use Cool Dock's Wi-Fi, Volume, and Brightness flyout."), sw("sa-own-cc", p, s.dock_own_control_centre, |st, v| st.dock_own_control_centre = v)),
-                card(p, L::Calendar, "Cool Dock Calendar", Some("Open Cool Dock's calendar flyout when clicking the clock."), sw("sa-own-cal", p, s.dock_own_calendar, |st, v| st.dock_own_calendar = v)),
-                card(p, L::Bell, "Cool Dock Notifications", Some("Open Cool Dock's notification panel from the bell icon."), sw("sa-own-notif", p, s.dock_own_notifications, |st, v| st.dock_own_notifications = v)),
+                card(p, L::LayoutGrid, "EasyDock Start Menu", Some("Use EasyDock's Start & Search flyout instead of Windows Start."), sw("sa-own-start", p, s.dock_own_start, |st, v| st.dock_own_start = v)),
+                card(p, L::SlidersHorizontal, "EasyDock Control Centre", Some("Use EasyDock's Wi-Fi, Volume, and Brightness flyout."), sw("sa-own-cc", p, s.dock_own_control_centre, |st, v| st.dock_own_control_centre = v)),
+                card(p, L::Calendar, "EasyDock Calendar", Some("Open EasyDock's calendar flyout when clicking the clock."), sw("sa-own-cal", p, s.dock_own_calendar, |st, v| st.dock_own_calendar = v)),
+                card(p, L::Bell, "EasyDock Notifications", Some("Open EasyDock's notification panel from the bell icon."), sw("sa-own-notif", p, s.dock_own_notifications, |st, v| st.dock_own_notifications = v)),
                 card(p, L::Clock, "Show Seconds on Clock", Some("Include seconds in the expanded Tools clock."), sw("sa-clock-sec", p, s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v)),
                 card(p, L::BatteryCharging, "Show Battery Percentage", Some("Show numeric battery percentage next to the battery icon."), sw("sa-batt-pct", p, s.dock_battery_level, |st, v| st.dock_battery_level = v)),
                 card(p, L::ChevronUp, "Compact System Tray", Some("Move extra tray icons into the overflow flyout."), sw("sa-tray-compact", p, s.dock_tray_compact, |st, v| st.dock_tray_compact = v)),
@@ -489,9 +490,9 @@ fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec
         }
         Category::System => vec![
             section(p, "DOCK LIFECYCLE"),
-            card(p, L::Power, "Enable Cool Dock", Some("Start or stop the Cool Dock overlay process."), sw("sa-dock-enabled", p, s.dock_enabled, |st, v| st.dock_enabled = v)),
-            card(p, L::EyeOff, "Hide Windows Taskbar", Some("Hide the built-in Windows taskbar while Cool Dock is running."), sw("sa-hide-tb", p, s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)),
-            card(p, L::Monitor, "Show on All Monitors", Some("Display Cool Dock across every connected monitor."), sw("sa-all-mons", p, s.dock_all_monitors, |st, v| st.dock_all_monitors = v)),
+            card(p, L::Power, "Enable EasyDock", Some("Start or stop the EasyDock overlay process."), sw("sa-dock-enabled", p, s.dock_enabled, |st, v| st.dock_enabled = v)),
+            card(p, L::EyeOff, "Hide Windows Taskbar", Some("Hide the built-in Windows taskbar while EasyDock is running."), sw("sa-hide-tb", p, s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)),
+            card(p, L::Monitor, "Show on All Monitors", Some("Display EasyDock across every connected monitor."), sw("sa-all-mons", p, s.dock_all_monitors, |st, v| st.dock_all_monitors = v)),
             section(p, "CLASSIC BEHAVIOUR & ANIMATIONS"),
             card(p, L::ArrowDownToLine, "Auto-Hide (Classic Mode)", Some("Automatically tuck the classic dock away when idle."), sw("sa-autohide", p, s.dock_autohide, |st, v| st.dock_autohide = v)),
             card(p, L::Maximize, "Reserve Screen Space (Classic Mode)", Some("Keep maximized windows from overlapping the classic dock."), sw("sa-reserve", p, s.dock_reserve, |st, v| st.dock_reserve = v)),
@@ -513,8 +514,8 @@ fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec
                 .child(crate::settings_view::card_body(
                     p,
                     L::RotateCcw,
-                    "Reset Cool Dock Settings".into(),
-                    Some("Restore layout mode, Edge Panel dimensions, Top Pill, and Translucent opacity to defaults.".into()),
+                    "Reset EasyDock Settings".into(),
+                    Some("Restore layout mode, Edge Panel dimensions, Top Pill, and opacity settings to defaults.".into()),
                     Some(button("sa-reset-defaults", p, "Reset Defaults", |_, cx| {
                         settings::update(cx, |st| {
                             st.dock_layout_mode = DockLayoutMode::default();
@@ -569,7 +570,7 @@ impl Render for SettingsAppView {
                         .gap_2()
                         .items_center()
                         .child(Icon::new(L::PanelBottom).size(px(14.)).text_color(p.accent))
-                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Cool Dock Settings")),
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("EasyDock Settings")),
                 ),
             )
             .child(

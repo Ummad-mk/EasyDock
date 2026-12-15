@@ -131,6 +131,7 @@ impl Env {
 }
 
 static PLAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static ACRYLIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Settings > Dock > "Solid background" (issue 113): the islands paint an opaque fill and have no glass.
 pub fn plain() -> bool {
@@ -141,15 +142,31 @@ pub fn set_plain(on: bool) {
     PLAIN.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Settings > Appearance > "Acrylic" theme: renders dock islands, Top Pill, and flyout panels with frosted Acrylic blur.
+pub fn acrylic() -> bool {
+    ACRYLIC.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_acrylic(on: bool) {
+    ACRYLIC.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The island's own fill, painted only while the glass is not running (starting, failed): dark 0x1C1C1E at 72 %, light 0xF5F5F7 at
 /// 78 %, so the dock is never invisible.
 pub fn fallback_fill(dark: bool) -> Tint {
     // (when glass is turned off via `RUSTYFILES_NO_BACKDROP` or the "solid background" switch this fill is the island's look for good,
     // so make it opaque)
     let plain = !crate::settings::glass_available() || plain();
-    if !plain && crate::settings::theme_override() == crate::settings::ThemePref::Translucent {
-        let alpha = crate::settings::translucent_opacity();
-        return if dark { Tint::new(0x16181D, alpha) } else { Tint::new(0xF4F6FA, alpha) };
+    if !plain {
+        let theme = crate::settings::theme_override();
+        if theme == crate::settings::ThemePref::Translucent {
+            let alpha = crate::settings::translucent_opacity();
+            return if dark { Tint::new(0x16181D, alpha) } else { Tint::new(0xF4F6FA, alpha) };
+        }
+        if theme == crate::settings::ThemePref::Acrylic {
+            let alpha = (crate::settings::translucent_opacity() + 0.10).clamp(0.22, 0.85);
+            return if dark { Tint::new(0x1C1F26, alpha) } else { Tint::new(0xF6F8FC, alpha) };
+        }
     }
     if dark { Tint::new(0x1C1C1E, if plain { 1.0 } else { 0.72 }) } else { Tint::new(0xF5F5F7, if plain { 1.0 } else { 0.78 }) }
 }

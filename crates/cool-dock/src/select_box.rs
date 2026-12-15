@@ -221,7 +221,7 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
     let dark = match crate::settings::theme_override() {
         crate::settings::ThemePref::Light => false,
         crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black => true,
-        crate::settings::ThemePref::System | crate::settings::ThemePref::Translucent => {
+        crate::settings::ThemePref::System | crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic => {
             matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)
         }
     };
