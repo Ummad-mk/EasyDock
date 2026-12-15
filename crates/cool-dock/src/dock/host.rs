@@ -2459,6 +2459,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
         }
     }
     fresh.apply_side_effects();
+    crate::settings::apply_component_theme(cx);
     let new = Prefs::of(&fresh);
     cx.set_global(fresh);
     // the accent the user chose for rustyfiles is the dock's too: its colours are read again when it changed
@@ -2578,6 +2579,13 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::gaps::on_settings(cx);
     super::bin_feed::on_settings(cx);
     super::band_backdrop::on_settings(cx);
+    if ch.size || ch.side || ch.autohide {
+        let ids: Vec<MonId> = cx.try_global::<Host>().map(|h| h.docks.iter().map(|d| d.id).collect()).unwrap_or_default();
+        for id in ids {
+            apply_visibility(id, cx);
+        }
+    }
+    cx.refresh_windows();
 }
 
 /// Does the pieces of work a [`Redo`] lists, in the order `Redo::steps` gives them (so what the dock does while a slider is dragged,

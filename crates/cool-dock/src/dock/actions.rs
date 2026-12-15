@@ -51,6 +51,26 @@ pub fn settings_args() -> Vec<String> {
     vec!["--settings=general".to_string()]
 }
 
+/// Launches or focuses the dedicated `cool-dock-settings.exe` desktop app, falling back to the
+/// in-process settings window if the sibling executable is not present.
+pub fn open_dock_settings_app(cx: &mut gpui_kit::App) {
+    if rf_win::single_instance::send_to(crate::settings_app::SETTINGS_APP, "focus") {
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let settings_exe = exe.with_file_name("cool-dock-settings.exe");
+        if settings_exe.is_file() {
+            std::thread::spawn(move || {
+                if let Err(e) = std::process::Command::new(settings_exe).spawn() {
+                    log::warn!("dock: cannot start cool-dock-settings: {e}");
+                }
+            });
+            return;
+        }
+    }
+    crate::settings_view::open_dock_settings(cx);
+}
+
 /// The command line that opens a folder with `path` selected in it: Explorer's own `/select,` form, which rustyfiles takes.
 pub fn show_in_folder_args(path: &std::path::Path) -> Vec<String> {
     vec![format!("/select,{}", path.display())]

@@ -99,9 +99,16 @@ fn start_process() -> std::io::Result<()> {
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     let exe = std::env::current_exe()?;
-    std::process::Command::new(exe)
-        .arg(super::ARG)
-        .stdin(std::process::Stdio::null())
+    let is_settings_bin = exe
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("cool-dock-settings"));
+    let target = if is_settings_bin { exe.with_file_name("cool-dock.exe") } else { exe };
+    let mut cmd = std::process::Command::new(target);
+    if !is_settings_bin {
+        cmd.arg(super::ARG);
+    }
+    cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
@@ -199,6 +206,12 @@ pub struct Keys {
     pub preview_size: u8,
     /// Transparent desktop cover + shell-mode wallpaper host (issues #1310, #961, #332): must reach the running cover immediately.
     pub desktop_live_wallpaper: bool,
+    pub theme: crate::settings::ThemePref,
+    pub translucent_opacity_pct: u8,
+    pub layout_mode: crate::settings::DockLayoutMode,
+    pub edge_side: crate::settings::EdgePanelSide,
+    pub edge_handle: [u16; 5],
+    pub top_pill: [u16; 4],
 }
 
 impl Keys {
@@ -245,6 +258,23 @@ impl Keys {
             corner_radius: s.dock_corner_radius,
             preview_size: s.dock_preview_size,
             desktop_live_wallpaper: s.desktop_live_wallpaper,
+            theme: s.theme,
+            translucent_opacity_pct: (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u8,
+            layout_mode: s.dock_layout_mode,
+            edge_side: s.dock_edge_panel.side,
+            edge_handle: [
+                s.dock_edge_panel.handle_width.round().clamp(1.0, 100.0) as u16,
+                s.dock_edge_panel.handle_height.round().clamp(1.0, 1000.0) as u16,
+                s.dock_edge_panel.handle_offset_y.round().clamp(0.0, 100.0) as u16,
+                s.dock_edge_panel.hover_open_ms.min(5000) as u16,
+                s.dock_edge_panel.hover_close_ms.min(5000) as u16,
+            ],
+            top_pill: [
+                s.dock_top_pill.idle_width.round().clamp(40.0, 600.0) as u16,
+                s.dock_top_pill.idle_height.round().clamp(16.0, 100.0) as u16,
+                u16::from(s.dock_top_pill.show_clock_in_idle),
+                u16::from(s.dock_top_pill.show_notif_dot_in_idle),
+            ],
         }
     }
 }
@@ -489,7 +519,7 @@ mod tests {
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {
-        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, seasonal: true, hover_previews: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new()), shell: [false; 5], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false }
+        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, seasonal: true, hover_previews: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new()), shell: [false; 5], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, theme: crate::settings::ThemePref::System, translucent_opacity_pct: 38, layout_mode: crate::settings::DockLayoutMode::Classic, edge_side: crate::settings::EdgePanelSide::Right, edge_handle: [6, 140, 50, 80, 260], top_pill: [160, 32, 1, 1] }
     }
 
     #[test]
