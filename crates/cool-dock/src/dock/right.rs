@@ -314,7 +314,8 @@ impl RightIsland {
         let glass = rf_win::dock::layout::edge_axes(super::host::current_glass_rect_on(self.mon, Kind::Right, cx)?, super::host::side_edge(cx));
         let unit = super::host::side_unit_on(self.mon, cx)?;
         let u = |v: f32| rf_win::dock::layout::px(v, unit);
-        Some((glass.left + u(plan::SIDE_PAD + self.tray_extra), u(plan::BUTTON + plan::RIGHT_GAP), u(plan::BUTTON), glass))
+        let split_offset = if super::host::split_mode(cx) { super::host::split_top_left_width(self.mon, cx) } else { 0.0 };
+        Some((glass.left + u(split_offset + plan::SIDE_PAD + self.tray_extra), u(plan::BUTTON + plan::RIGHT_GAP), u(plan::BUTTON), glass))
     }
 
     /// Where the pointer at `cursor` would put a dragged button: `None` when it is away from the island (more than the island's
@@ -1022,44 +1023,51 @@ impl Render for RightIsland {
         // the bell's badge: the count of notifications, while there are any (issue 1953)
         let badge = super::notif_state::badge(cx);
 
-        // Compact idle Dynamic-Island-style Top-Center Pill when split mode is active and not hovered.
-        if super::host::top_pill_collapsed(mon, cx) {
+        // Unified Dynamic-Island Top-Center Pill in EdgeAndTopPill mode.
+        let top_pill = super::host::top_pill_anim(mon, cx);
+        if let Some((_, anim)) = top_pill
+            && anim < 0.35
+        {
             let tp = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_top_pill).unwrap_or_default();
-            let inset = super::host::insets_on(mon, Kind::Right, cx);
-            let [ml, mt, mr, mb] = inset.margins;
-            let rim = if pal.mix < 0.5 { gpui_kit::rgba(0xFFFFFF38) } else { gpui_kit::rgba(0x00000028) };
+            let dark = pal.mix < 0.5;
+            let surface = if dark { gpui_kit::rgba(0x16181EDD) } else { gpui_kit::rgba(0xF5F7FBE8) };
+            let rim = if dark { gpui_kit::rgba(0xFFFFFF45) } else { gpui_kit::rgba(0x00000028) };
+            let fg = if dark { gpui_kit::rgba(0xFFFFFFFF) } else { gpui_kit::rgba(0x14161BFF) };
             let dot_color = if badge.is_some_and(|n| n > 0) {
                 gpui_kit::rgb(super::host::env_on(mon, cx).accent)
-            } else if pal.mix < 0.5 {
-                gpui_kit::rgba(0xFFFFFF66)
+            } else if dark {
+                gpui_kit::rgba(0xFFFFFF80)
             } else {
-                gpui_kit::rgba(0x00000044)
+                gpui_kit::rgba(0x00000055)
             };
+            let _ = fallback;
             return div()
+                .id("top-pill-idle")
                 .size_full()
-                .pl(px(ml))
-                .pt(px(mt))
-                .pr(px(mr))
-                .pb(px(mb))
-                .child(
-                    h_flex()
-                        .size_full()
-                        .rounded_full()
-                        .when(fallback, |d| d.bg(pal.fallback_fill().hsla()))
-                        .border_1()
-                        .border_color(rim)
-                        .px(px(12.0))
-                        .gap(px(8.0))
-                        .items_center()
-                        .justify_center()
-                        .text_color(pal.text().hsla())
-                        .when(tp.show_clock_in_idle, |d| {
-                            d.child(div().text_size(px(12.0)).font_weight(FontWeight::MEDIUM).child(self.lines.time.clone()))
-                        })
-                        .when(tp.show_notif_dot_in_idle, |d| {
-                            d.child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(dot_color))
-                        }),
-                )
+                .rounded_full()
+                .bg(surface)
+                .border_1()
+                .border_color(rim)
+                .px(px(14.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(8.0))
+                .text_color(fg)
+                .on_hover(cx.listener(move |_, on: &bool, _, cx| {
+                    if *on {
+                        super::host::wake_top_pill(mon, cx);
+                    }
+                }))
+                .when(tp.show_clock_in_idle, |d| {
+                    d.child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(self.lines.time.clone()))
+                })
+                .when(tp.show_notif_dot_in_idle, |d| {
+                    d.child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot_color))
+                })
+                .when_some(badge.filter(|&n| n > 0 && tp.show_notif_dot_in_idle), |d, n| {
+                    d.child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(badge_text(n)))
+                })
                 .into_any_element();
         }
         let (network_icon, volume_icon) = (super::sysstate::network_icon(cx), super::sysstate::volume_icon(cx));
@@ -1143,9 +1151,95 @@ impl Render for RightIsland {
 
         // (keys are listened to, and focus tracked, only while a strip is drawn)
         let focus = tray.is_some().then(|| self.focus.get_or_insert_with(|| cx.focus_handle()).clone());
+        let dark = pal.mix < 0.5;
+        let unified_left = top_pill.map(|(_, anim)| {
+            let search_mode = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_search).unwrap_or_default();
+            let show_field = search_mode == crate::settings::DockSearch::Field;
+            let show_btn = search_mode == crate::settings::DockSearch::Icon;
+            let pressed_bg = pal.pressed_fill().hsla();
+            let field_bg = if dark { gpui_kit::rgba(0xFFFFFF18) } else { gpui_kit::rgba(0x00000010) };
+            let secondary = if dark { gpui_kit::rgba(0xFFFFFFB8) } else { gpui_kit::rgba(0x1A1A1AB0) };
+            let frames = super::start_button::StartButton::default().frames(0);
+            let scale_factor = window.scale_factor();
+            let logo_btn = div()
+                .id("top-pill-start")
+                .size(px(plan::LOGO * k))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .active(move |s| s.bg(pressed))
+                .child(super::start_button::logo(frames, k, scale_factor, pal.mix, false))
+                .on_click(move |_, _, cx| super::left::press_start(mon, cx))
+                .on_mouse_up(MouseButton::Right, move |ev: &MouseUpEvent, _, cx| {
+                    if !ev.modifiers.shift {
+                        cx.stop_propagation();
+                        if cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dock_own_start) {
+                            super::panel::start_system_menu_on(mon, cx);
+                        } else {
+                            rf_win::dock::triggers::power_user_menu();
+                        }
+                    }
+                });
+            let search_el = (show_field || show_btn).then(|| {
+                h_flex()
+                    .id("top-pill-search")
+                    .ml(px(plan::LOGO_GAP * k))
+                    .w(px(if show_field { plan::SEARCH_W } else { plan::SEARCH_BUTTON } * k))
+                    .h(px(if show_field { plan::SEARCH_H } else { plan::SEARCH_BUTTON } * k))
+                    .when(show_field, |d| d.px(px(plan::FIELD_PAD_X * k)).gap(px(plan::FIELD_GAP * k)))
+                    .when(show_btn, |d| d.justify_center())
+                    .items_center()
+                    .rounded_full()
+                    .bg(field_bg)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pressed_bg))
+                    .child(Icon::new(L::Search).size(px(plan::FIELD_ICON * k)).flex_shrink_0().text_color(secondary))
+                    .when(show_field, |d| {
+                        d.child(div().text_size(px(13. * k)).text_color(secondary).child(crate::t!("Ara")))
+                    })
+                    .on_click(move |_, _, cx| {
+                        let own = cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dock_own_start);
+                        let hyper = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_search_hypersearch);
+                        if own && !hyper {
+                            super::panel::toggle_start_on(mon, cx);
+                        } else {
+                            super::actions::open_quick_search();
+                        }
+                    })
+            });
+            let content_alpha = ((anim - 0.35) / 0.65).clamp(0.0, 1.0);
+            h_flex()
+                .items_center()
+                .opacity(content_alpha)
+                .pl(px(plan::SIDE_PAD * k))
+                .pr(px(plan::SIDE_PAD * k))
+                .child(logo_btn)
+                .children(search_el)
+                .child(
+                    div()
+                        .ml(px(8.0 * k))
+                        .mr(px(7.0 * k))
+                        .w(px(1.0))
+                        .h(px(plan::RIGHT_SEP_HEIGHT * k))
+                        .bg(pal.separator().hsla()),
+                )
+        });
+        let pill_surface = top_pill.map(|_| {
+            if dark {
+                (gpui_kit::rgba(0x16181EDD), gpui_kit::rgba(0xFFFFFF42))
+            } else {
+                (gpui_kit::rgba(0xF5F7FBE8), gpui_kit::rgba(0x00000024))
+            }
+        });
+        let row_opacity = top_pill.map_or(1.0, |(_, a)| ((a - 0.35) / 0.65).clamp(0.0, 1.0));
+
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
-        let snow = (crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
-        super::host::island_box(pal, fallback, k)
+        let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
+        super::host::island_box(pal, fallback && pill_surface.is_none(), k)
+            .when_some(pill_surface, |d, (bg, rim)| d.bg(bg).border_1().border_color(rim))
             .children(snow)
             // a right click: the island's menu for what is under the pointer (`island_menu`; Shift+Right-click always opens the full
             // glass menu; the controls are told from the glass by their boxes, `empty.rs::right_controls`, which mirror the row below
@@ -1163,8 +1257,12 @@ impl Render for RightIsland {
             .child(
             h_flex()
                 .size_full()
-                .when(!vertical, |d| d.px(px(plan::SIDE_PAD * k))).when(vertical, |d| d.flex_col().py(px(plan::SIDE_PAD * k)))
+                .opacity(row_opacity)
+                .when(!vertical && unified_left.is_none(), |d| d.px(px(plan::SIDE_PAD * k)))
+                .when(!vertical && unified_left.is_some(), |d| d.pr(px(plan::SIDE_PAD * k)))
+                .when(vertical, |d| d.flex_col().py(px(plan::SIDE_PAD * k)))
                 .items_center()
+                .children(unified_left)
                 .children(tray)
                 // the island's own buttons (`status_row` above), then the separator
                 .children(status_row)

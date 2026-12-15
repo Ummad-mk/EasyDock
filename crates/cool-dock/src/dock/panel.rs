@@ -554,10 +554,10 @@ fn open_panel(id: PanelId, cx: &mut App) {
     // the tone is the glass of the island of the active monitor (the panel's own slot remembers the home dock's)
     let island = host::island_glass(kind, cx).unwrap_or_else(|| slot.island.clone());
     let other = p.open.filter(|o| *o != id);
-    // In split mode, opening a top-pill panel (e.g. Start via Win key) expands the Top-Center Pill first so it anchors cleanly.
+    // In split mode, opening a top-pill panel (e.g. Start via Win key) snaps the unified Top-Center Pill open immediately so it anchors cleanly.
     let active_mon = host::active(cx);
     if host::top_pill_collapsed(active_mon, cx) {
-        host::set_top_pill_open(active_mon, true, cx);
+        host::snap_top_pill_open(active_mon, cx);
     }
     let Some(glass) = host::visible_glass_rect(kind, cx) else { return };
     let dark = dark_now(&island);

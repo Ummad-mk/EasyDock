@@ -349,6 +349,9 @@ struct Dock {
     top_pill_open: bool,
     top_hover_since: Option<Instant>,
     top_leave_since: Option<Instant>,
+    /// Smooth 0.0 (idle) -> 1.0 (expanded) animation progress for the unified Top-Center Pill.
+    top_anim: f32,
+    top_anim_gen: u32,
 }
 
 impl Dock {
@@ -436,7 +439,7 @@ impl Host {
         let size = fitted_factor(self.prefs.size, &mon, self.prefs.position);
         let side_size = fitted_side_factor(&self.prefs, &mon);
         if self.prefs.split_mode() {
-            Some(geo_for_split(&mon, dock.widths, size, side_size, &self.prefs, dock.edge_open, dock.top_pill_open))
+            Some(geo_for_split(&mon, dock.widths, size, side_size, &self.prefs, dock.edge_open, dock.top_anim))
         } else {
             Some(geo_for(&mon, area, dock.widths, size, side_size, self.prefs.side_tall, self.prefs.apps_left, self.prefs.position))
         }
@@ -515,7 +518,17 @@ fn fitted_side_factor(prefs: &Prefs, mon: &MonitorInfo) -> f32 {
     size_live::factor(size_live::fit_to_width(permille, layout::edge_axes(mon.work, prefs.position).width() as f32 / mon.scale()))
 }
 
-fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, prefs: &Prefs, edge_open: bool, top_pill_open: bool) -> Geo {
+fn split_left_section_width(search: crate::settings::DockSearch) -> f32 {
+    use crate::settings::DockSearch;
+    let search_part = match search {
+        DockSearch::Field => super::plan::LOGO_GAP + super::plan::SEARCH_W,
+        DockSearch::Icon => super::plan::LOGO_GAP + super::plan::SEARCH_BUTTON,
+        DockSearch::Hidden => 0.0,
+    };
+    super::plan::SIDE_PAD + super::plan::LOGO + search_part + super::plan::SIDE_PAD
+}
+
+fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, prefs: &Prefs, edge_open: bool, top_anim: f32) -> Geo {
     let scale = mon.scale();
     let unit = rf_win::dock::size::unit(scale, size);
     let side_unit = rf_win::dock::size::unit(scale, side_size);
@@ -534,17 +547,13 @@ fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, p
         (g, pl)
     };
 
-    let (left_glass, right_glass) = if top_pill_open {
-        layout::top_pill_expanded_rects(mon.rect, widths.left, widths.right, layout::SIDE_HEIGHT, side_unit)
-    } else {
-        let idle = layout::top_pill_idle_rect(mon.rect, tp.idle_width, tp.idle_height, scale);
-        (idle, idle)
-    };
-    let left_pl = layout::top_pill_placement(left_glass, mon.rect, side_unit, shadow);
-    let right_pl = layout::top_pill_placement(right_glass, mon.rect, side_unit, shadow);
+    let left_w = split_left_section_width(prefs.search);
+    let expanded_w = left_w + layout::TOP_PILL_DIVIDER + widths.right.max(120.0);
+    let top_rect = layout::top_pill_unified_rect(mon.rect, tp.idle_width, tp.idle_height, expanded_w, layout::SIDE_HEIGHT, top_anim, side_unit);
+    let top_pl = layout::top_pill_placement(top_rect, mon.rect, side_unit, shadow);
 
-    let islands = Islands { left: left_glass, middle: middle_glass, right: right_glass };
-    let placements = Placements { left: left_pl, middle: middle_pl, right: right_pl };
+    let islands = Islands { left: top_rect, middle: middle_glass, right: top_rect };
+    let placements = Placements { left: top_pl, middle: middle_pl, right: top_pl };
     let growth_px = if edge_open { layout::px(layout::MIDDLE_RESERVE, unit) } else { 0 };
     Geo { scale, unit, side_unit, islands, placements, growth_px, area_width: mon.rect.width() }
 }
@@ -617,7 +626,82 @@ pub fn wake_edge_panel(mon: MonId, cx: &mut App) {
 }
 
 pub fn top_pill_collapsed(mon: MonId, cx: &App) -> bool {
-    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.top_pill_open))
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.top_anim < 0.35))
+}
+
+pub fn top_pill_anim(mon: MonId, cx: &App) -> Option<(bool, f32)> {
+    let h = cx.try_global::<Host>()?;
+    if !h.prefs.split_mode() {
+        return None;
+    }
+    let d = h.dock(mon)?;
+    Some((d.top_pill_open, d.top_anim))
+}
+
+pub fn split_top_left_width(_mon: MonId, cx: &App) -> f32 {
+    let search = cx.try_global::<Host>().map_or(crate::settings::DockSearch::Field, |h| h.prefs.search);
+    split_left_section_width(search) + layout::TOP_PILL_DIVIDER
+}
+
+pub fn wake_top_pill(mon: MonId, cx: &mut App) {
+    set_top_pill_open(mon, true, cx);
+}
+
+pub fn snap_top_pill_open(mon: MonId, cx: &mut App) {
+    let changed = host_mut(cx).and_then(|h| {
+        if !h.prefs.split_mode() {
+            return None;
+        }
+        let d = h.dock_mut(mon)?;
+        d.top_anim_gen = d.top_anim_gen.wrapping_add(1);
+        let was = d.top_pill_open && (d.top_anim - 1.0).abs() < 0.01;
+        d.top_pill_open = true;
+        d.top_anim = 1.0;
+        d.top_hover_since = None;
+        d.top_leave_since = None;
+        Some(!was)
+    });
+    if changed == Some(true) {
+        request_layout(cx);
+    }
+}
+
+fn animate_top_pill(mon: MonId, open: bool, cx: &mut App) {
+    let animations_on = crate::settings::animations();
+    let Some(host) = host_mut(cx) else { return };
+    let Some(dock) = host.dock_mut(mon) else { return };
+    dock.top_anim_gen = dock.top_anim_gen.wrapping_add(1);
+    let anim_gen = dock.top_anim_gen;
+    let from = dock.top_anim;
+    let to = if open { 1.0 } else { 0.0 };
+    if !animations_on || (from - to).abs() < 0.01 {
+        dock.top_anim = to;
+        request_layout(cx);
+        return;
+    }
+    let dur = Duration::from_millis(180);
+    let started = Instant::now();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_millis(16)).await;
+            let keep_going = cx.update(|cx| {
+                let Some(host) = host_mut(cx) else { return false };
+                let Some(d) = host.dock_mut(mon) else { return false };
+                if d.top_anim_gen != anim_gen {
+                    return false;
+                }
+                let raw = (started.elapsed().as_secs_f32() / dur.as_secs_f32()).clamp(0.0, 1.0);
+                d.top_anim = from + (to - from) * raw;
+                let done = raw >= 1.0;
+                request_layout(cx);
+                !done
+            });
+            if !keep_going {
+                break;
+            }
+        }
+    })
+    .detach();
 }
 
 pub fn set_top_pill_open(mon: MonId, open: bool, cx: &mut App) {
@@ -627,6 +711,7 @@ pub fn set_top_pill_open(mon: MonId, open: bool, cx: &mut App) {
         }
         let d = h.dock_mut(mon)?;
         if d.top_pill_open == open {
+            d.top_leave_since = None;
             return Some(false);
         }
         d.top_pill_open = open;
@@ -635,8 +720,7 @@ pub fn set_top_pill_open(mon: MonId, open: bool, cx: &mut App) {
         Some(true)
     });
     if changed == Some(true) {
-        request_layout(cx);
-        apply_visibility(mon, cx);
+        animate_top_pill(mon, open, cx);
     }
 }
 
@@ -657,12 +741,15 @@ fn host_mut(cx: &mut App) -> Option<&mut Host> {
 /// anything.
 pub fn visible_glass_rect(kind: Kind, cx: &App) -> Option<Rect> {
     let h = cx.try_global::<Host>()?;
-    h.active_dock().geo.map(|g| g.glass(kind))
+    let k = if h.prefs.split_mode() && kind == Kind::Left { Kind::Right } else { kind };
+    h.active_dock().geo.map(|g| g.glass(k))
 }
 
 /// [`visible_glass_rect`] for the dock on this monitor.
 pub fn visible_glass_rect_on(mon: MonId, kind: Kind, cx: &App) -> Option<Rect> {
-    cx.try_global::<Host>()?.dock(mon)?.geo.map(|g| g.glass(kind))
+    let h = cx.try_global::<Host>()?;
+    let k = if h.prefs.split_mode() && kind == Kind::Left { Kind::Right } else { kind };
+    h.dock(mon)?.geo.map(|g| g.glass(k))
 }
 
 /// A side island's glass as it is DRAWN NOW on this monitor's dock (device px, screen coordinates): [`visible_glass_rect_on`] with its
@@ -1167,12 +1254,12 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
     let Some(dock) = host.dock(mon) else { return };
     let visible = !dock.fullscreen && !dock.tucked;
     let split = host.prefs.split_mode();
-    let top_open = dock.top_pill_open;
     let hwnds: Vec<(isize, bool)> = dock
         .placed
         .iter()
         .map(|p| {
-            let show = visible && (!split || p.kind != Kind::Left || top_open);
+            // In split mode, Kind::Right is the single unified Top-Center Pill and Kind::Left stays hidden.
+            let show = visible && (!split || p.kind != Kind::Left);
             (p.hwnd, show)
         })
         .collect();
@@ -1730,6 +1817,8 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         top_pill_open: false,
         top_hover_since: None,
         top_leave_since: None,
+        top_anim: 0.0,
+        top_anim_gen: 0,
     };
     dock.content = host.content_of(&dock);
     // (the islands are as wide as their content says: the search as a button on a narrow monitor, no bell when it has gone)
@@ -2223,13 +2312,12 @@ fn split_hover_step(cx: &mut App) -> bool {
             }
         }
 
-        // 2. Top-Center Pill (Kind::Left + Kind::Right)
-        let lg = geo.glass(Kind::Left);
+        // 2. Unified Top-Center Pill (Kind::Right)
         let rg = geo.glass(Kind::Right);
-        let top_min_x = lg.left.min(rg.left) - 12;
-        let top_max_x = lg.right.max(rg.right) + 12;
+        let top_min_x = rg.left - 12;
+        let top_max_x = rg.right + 12;
         let top_min_y = mon_rect.top;
-        let top_max_y = lg.bottom.max(rg.bottom) + 14;
+        let top_max_y = rg.bottom + 14;
         let top_hot = cx_px >= top_min_x && cx_px <= top_max_x && cy_px >= top_min_y && cy_px <= top_max_y;
         let top_kept = top_busy && is_active;
         if !d.top_pill_open {
@@ -2239,7 +2327,6 @@ fn split_hover_step(cx: &mut App) -> bool {
                     d.top_pill_open = true;
                     d.top_hover_since = None;
                     d.top_leave_since = None;
-                    layout_dirty = true;
                     vis_dirty.push(id);
                 }
             } else {
@@ -2252,7 +2339,6 @@ fn split_hover_step(cx: &mut App) -> bool {
             if now.duration_since(since) >= top_close_delay {
                 d.top_pill_open = false;
                 d.top_leave_since = None;
-                layout_dirty = true;
                 vis_dirty.push(id);
             }
         }
@@ -2262,7 +2348,8 @@ fn split_hover_step(cx: &mut App) -> bool {
         request_layout(cx);
     }
     for id in vis_dirty {
-        apply_visibility(id, cx);
+        let open = cx.try_global::<Host>().and_then(|h| h.dock(id)).is_some_and(|d| d.top_pill_open);
+        animate_top_pill(id, open, cx);
     }
     true
 }
@@ -2813,7 +2900,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let lines = rf_win::dock::clock::system_lines(super::right::clock_seconds_on(cx));
     let widths = Widths { left: plan::left_width(None), middle: plan::middle_width_at_rest(2, 0), right: plan::right_width(&lines) };
     let geo = if prefs.split_mode() {
-        geo_for_split(&monitor, widths, size, side_size, &prefs, false, false)
+        geo_for_split(&monitor, widths, size, side_size, &prefs, false, 0.0)
     } else {
         geo_for(&monitor, area, widths, size, side_size, prefs.side_tall, prefs.apps_left, prefs.position)
     };
@@ -2845,6 +2932,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         top_pill_open: false,
         top_hover_since: None,
         top_leave_since: None,
+        top_anim: 0.0,
+        top_anim_gen: 0,
     };
     let (city, locate) = (prefs.city.clone(), prefs.location);
     if !make_islands(&mut home, &geo, scale, &lines, &city, locate, cx) {

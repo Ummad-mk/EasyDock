@@ -362,6 +362,8 @@ pub fn placement_area_on_edge(work: Rect, band: Option<Rect>, monitor: Rect, edg
 pub const MARGIN_TOP: f32 = 6.0;
 /// Distance of the collapsed edge handle from the screen edge, logical px.
 pub const EDGE_HANDLE_MARGIN: f32 = 2.0;
+/// Divider + padding width between the Start/Search half and Tools/Tray half of the unified top pill.
+pub const TOP_PILL_DIVIDER: f32 = 16.0;
 
 /// Pure geometry for the collapsed Android-inspired Edge Panel handle on the Left or Right monitor edge.
 pub fn edge_handle_rect(monitor: Rect, side_left: bool, width: f32, height: f32, offset_y_pct: f32, scale: f32) -> Rect {
@@ -442,6 +444,23 @@ pub fn top_pill_expanded_rects(monitor: Rect, left_w: f32, right_w: f32, height:
 pub fn top_pill_placement(glass: Rect, monitor: Rect, scale: f32, shadow: bool) -> Placement {
     let edge = px(if shadow { SHADOW_MARGIN } else { EDGE_MARGIN }, scale);
     Placement { window: inflate_within(glass, edge, edge, edge, edge, monitor), glass }
+}
+
+/// Pure geometry for the single unified Top-Center Pill smoothly interpolating (`t` in `0.0..=1.0`, cubic-out)
+/// from the compact idle pill (`idle_w x idle_h`) to the expanded Dynamic-Island bar (`expanded_w x expanded_h`).
+pub fn top_pill_unified_rect(monitor: Rect, idle_w: f32, idle_h: f32, expanded_w: f32, expanded_h: f32, t: f32, scale: f32) -> Rect {
+    let t = t.clamp(0.0, 1.0);
+    let eased = 1.0 - (1.0 - t).powi(3);
+    let max_w = (monitor.width() - 2 * px(MARGIN_SIDE, scale)).max(1);
+    let iw = px(idle_w.clamp(60.0, 420.0), scale).min(max_w);
+    let ih = px(idle_h.clamp(22.0, 64.0), scale).min(monitor.height().max(1));
+    let ew = px(expanded_w.max(idle_w), scale).min(max_w);
+    let eh = px(expanded_h.max(idle_h), scale).min(monitor.height().max(1));
+    let w = (iw as f32 + (ew - iw) as f32 * eased).round() as i32;
+    let h = (ih as f32 + (eh - ih) as f32 * eased).round() as i32;
+    let top = monitor.top + px(MARGIN_TOP, scale);
+    let left = monitor.left + (monitor.width() - w.max(1)) / 2;
+    Rect::from_xywh(left, top, w.max(1), h.max(1))
 }
 
 #[cfg(test)]
@@ -836,6 +855,13 @@ mod tests {
             assert_eq!(tr.top, tl.top);
             assert_eq!(tr.left - tl.right, px(MIN_GAP, scale));
             assert!(((tl.left + tr.right) / 2 - 960).abs() <= 1);
+
+            let u0 = top_pill_unified_rect(mon, 160.0, 32.0, 620.0, SIDE_HEIGHT, 0.0, scale);
+            assert_eq!(u0, idle);
+            let u1 = top_pill_unified_rect(mon, 160.0, 32.0, 620.0, SIDE_HEIGHT, 1.0, scale);
+            assert_eq!(u1.width(), px(620.0, scale));
+            assert_eq!(u1.height(), px(SIDE_HEIGHT, scale));
+            assert!(((u1.left + u1.right) / 2 - 960).abs() <= 1);
         }
     }
 }
