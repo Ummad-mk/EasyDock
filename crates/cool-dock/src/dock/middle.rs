@@ -1399,11 +1399,6 @@ impl Render for MiddleIsland {
                 .id("edge-handle-root")
                 .size_full()
                 .relative()
-                .on_hover(cx.listener(move |_, on: &bool, _, cx| {
-                    if *on {
-                        host::wake_edge_panel(mon, cx);
-                    }
-                }))
                 .on_mouse_up(MouseButton::Right, cx.listener(move |me, _, _, cx| {
                     if let Some((cx_px, _)) = rf_win::dock::panel::cursor() {
                         let req = super::island_menu::MenuRequest {
@@ -1427,9 +1422,7 @@ impl Render for MiddleIsland {
                         .w(px(gw))
                         .h(px(gh))
                         .rounded(px(r))
-                        .when(fallback, |d| d.bg(pal.fallback_fill().hsla()))
-                        .border_1()
-                        .border_color(rim)
+                        .when(fallback, |d| d.bg(pal.fallback_fill().hsla()).border_1().border_color(rim))
                         .flex()
                         .items_center()
                         .justify_center()
