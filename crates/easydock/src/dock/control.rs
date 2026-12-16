@@ -127,12 +127,20 @@ fn start_process() -> std::io::Result<()> {
         .map(|_| ())
 }
 
-/// Launches or restarts the standalone `EasyDock.exe` process from `EasyDockHub`.
+/// Launches or cleanly restarts the standalone sibling `EasyDock.exe` process from `EasyDockHub`.
+/// Stopping any older running instance first ensures the exact sibling binary next to `EasyDockHub.exe` is started.
 pub fn launch_or_restart_dock() {
     std::thread::spawn(|| {
         if is_running() {
-            let _ = rf_win::single_instance::send_to(APP, "restart");
-        } else if let Err(e) = start_process() {
+            let _ = rf_win::single_instance::send_to(APP, "stop");
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(50));
+                if !is_running() {
+                    break;
+                }
+            }
+        }
+        if let Err(e) = start_process() {
             log::warn!("dock: cannot launch EasyDock.exe: {e}");
         }
     });

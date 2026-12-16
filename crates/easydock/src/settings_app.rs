@@ -788,7 +788,9 @@ impl Render for SettingsAppView {
                                         .child(Icon::new(L::Power).size(px(14.)).text_color(p.accent))
                                         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Launch / Restart Dock"))
                                         .on_click(|_, _, cx| {
-                                            settings::update(cx, |st| st.dock_enabled = true);
+                                            if !cx.global::<Settings>().dock_enabled {
+                                                settings::update(cx, |st| st.dock_enabled = true);
+                                            }
                                             crate::dock::control::launch_or_restart_dock();
                                         }),
                                 ),
