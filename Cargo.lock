@@ -652,19 +652,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "blake3"
-version = "1.8.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
-dependencies = [
- "arrayvec",
- "cc",
- "cfg-if",
- "constant_time_eq",
- "cpufeatures 0.3.2",
-]
-
-[[package]]
 name = "block"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1052,34 +1039,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "633458d4ef8c78b72454de2d54fd6ab2e60f9e02be22f3c6104cdc8a4e0fceb9"
 dependencies = [
  "unicode-segmentation",
-]
-
-[[package]]
-name = "cool-dock"
-version = "2.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "crossbeam-channel",
- "dirs 6.0.0",
- "embed-resource",
- "env_logger",
- "futures",
- "gpui-kit",
- "gpui-pre-windows",
- "image",
- "log",
- "parking_lot",
- "raw-window-handle",
- "resvg 0.46.0",
- "rf-core",
- "rf-shellguard",
- "rf-win",
- "serde",
- "serde_json",
- "toml 0.9.12+spec-1.1.0",
- "windows 0.62.2",
- "windows-registry 0.6.1",
 ]
 
 [[package]]
@@ -1512,6 +1471,34 @@ name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
+name = "easydock"
+version = "2.2.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "crossbeam-channel",
+ "dirs 6.0.0",
+ "embed-resource",
+ "env_logger",
+ "futures",
+ "gpui-kit",
+ "gpui-pre-windows",
+ "image",
+ "log",
+ "parking_lot",
+ "raw-window-handle",
+ "resvg 0.46.0",
+ "rf-core",
+ "rf-shellguard",
+ "rf-win",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+ "windows 0.62.2",
+ "windows-registry 0.6.1",
+]
 
 [[package]]
 name = "either"
@@ -5565,13 +5552,12 @@ dependencies = [
 
 [[package]]
 name = "rf-core"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "chardetng",
  "chrono",
  "encoding_rs",
- "log",
  "memchr",
  "parking_lot",
  "regex",
@@ -5583,7 +5569,7 @@ dependencies = [
 
 [[package]]
 name = "rf-glass"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "crossbeam-channel",
  "log",
@@ -5594,7 +5580,7 @@ dependencies = [
 
 [[package]]
 name = "rf-shellguard"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "embed-resource",
  "windows 0.62.2",
@@ -5602,10 +5588,9 @@ dependencies = [
 
 [[package]]
 name = "rf-win"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
- "blake3",
  "cfb",
  "chrono",
  "crc32fast",
@@ -5615,7 +5600,6 @@ dependencies = [
  "image",
  "kamadak-exif",
  "log",
- "md-5",
  "notify",
  "parking_lot",
  "png 0.18.1",
@@ -5628,7 +5612,6 @@ dependencies = [
  "roxmltree 0.20.0",
  "serde",
  "serde_json",
- "sha1 0.10.7",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
@@ -6140,17 +6123,6 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
-]
-
-[[package]]
-name = "sha1"
-version = "0.10.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.2.17",
- "digest 0.10.7",
 ]
 
 [[package]]
@@ -8871,7 +8843,7 @@ dependencies = [
  "memchr",
  "nix",
  "pbkdf2 0.13.0",
- "sha1 0.11.0",
+ "sha1",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",

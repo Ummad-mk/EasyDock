@@ -10,13 +10,13 @@
 
 **Reclaim your Windows desktop. Replace the cluttered bottom taskbar with a liquid-glass Edge Panel, an Apple-smooth Dynamic-Island Top Pill, and the EasyDock Hub control center — built natively in Rust.**
 
-[![Latest Release](https://img.shields.io/github/v/release/Ummad-mk/cool-dock?style=for-the-badge&color=0078D4&label=Release)](https://github.com/Ummad-mk/cool-dock/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/Ummad-mk/EasyDock?style=for-the-badge&color=0078D4&label=Release)](https://github.com/Ummad-mk/EasyDock/releases/latest)
 [![Built with Rust](https://img.shields.io/badge/Built%20with-Rust-orange?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0078D4?style=for-the-badge&logo=windows)](https://github.com/Ummad-mk/cool-dock/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0078D4?style=for-the-badge&logo=windows)](https://github.com/Ummad-mk/EasyDock/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f?style=for-the-badge)](Cargo.toml)
 
 <p>
-  <a href="https://github.com/Ummad-mk/cool-dock/releases/latest"><strong>Download Latest Release (v2.1.0)</strong></a>
+  <a href="https://github.com/Ummad-mk/EasyDock/releases/latest"><strong>Download Latest Release (v2.2.0)</strong></a>
   &nbsp;&bull;&nbsp;
   <a href="#live-demos">Watch Live Demos</a>
   &nbsp;&bull;&nbsp;
@@ -37,7 +37,7 @@ The default Windows taskbar stays locked across the bottom of every screen, eats
 
 | Everyday Windows Friction | How EasyDock Makes It Effortless |
 | --- | --- |
-| **Static bottom bar steals vertical screen space** | **Edge Panel + Top Pill mode** hides chrome into a whisper-thin **Edge Handle** on the Left/Right border and a compact capsule at top-center — giving full screen height back to browsers, editors, and creative apps. |
+| **Static bottom bar steals vertical screen space** | **Edge Panel + Adaptive Top Pill mode** hides chrome into a whisper-thin **Edge Handle** on the Left/Right border and an **Adaptive Top-Center Capsule** — a medium live-clock pill on desktop that smoothly morphs into a slim edge-panel strip whenever a maximized app takes the screen. |
 | **Hunting through scattered Start, Search, Tray & Quick Settings** | Hover the **Unified Top-Center Dynamic Island** once to reveal **Start**, **Search**, expandable **System Tray (`^`)**, **Security**, **Wi-Fi**, **Volume**, **Battery %**, **Clock**, and **Notifications** in one continuous capsule. |
 | **Clunky window switching & zero per-app feedback** | Hover any running app in the **Edge Panel** for crisp live window thumbnails, drag icons cleanly to reorder pins, or scroll the mouse wheel directly over **Volume** or an app icon to adjust audio levels on the fly. |
 | **Unreadable glass over dark vs. bright apps** | **Adaptive Backdrop Tone** samples real-time luminance behind every island via Desktop Duplication shaders and smoothly shifts light/dark foreground contrast automatically. |
@@ -48,7 +48,7 @@ The default Windows taskbar stays locked across the bottom of every screen, eats
 
 ## Live Demos
 
-See **EasyDock v2.1.0** in motion — powered by velocity-preserving critically damped Apple HIG springs across every hover glide, expansion, and flyout transition.
+See **EasyDock v2.2.0** in motion — powered by velocity-preserving critically damped Apple HIG springs across every hover glide, expansion, and flyout transition.
 
 <table>
   <tr>
@@ -143,7 +143,7 @@ Every system flyout anchors right below the Top Pill or beside the Edge Panel wi
 
 ## Quick Start (Pre-Built Release)
 
-1. Download **`EasyDock-v2.1.0-win64.zip`** (or both `EasyDock.exe` and `EasyDockHub.exe`) from the [**GitHub Releases**](https://github.com/Ummad-mk/cool-dock/releases/latest) page.
+1. Download **`EasyDock-v2.2.0-win64.zip`** (or both `EasyDock.exe` and `EasyDockHub.exe`) from the [**GitHub Releases**](https://github.com/Ummad-mk/EasyDock/releases/latest) page.
 2. Keep **`EasyDock.exe`** and **`EasyDockHub.exe`** in the same folder.
 3. Run **`EasyDock.exe`** to launch the dock (or open **`EasyDockHub.exe`** first to customize your layout, surface material, and Edge Handle sizing).
 
@@ -153,7 +153,7 @@ Every system flyout anchors right below the Top Pill or beside the Edge Panel wi
 
 | Crate | Responsibility |
 | --- | --- |
-| `crates/cool-dock` | `EasyDock.exe` & `EasyDockHub.exe` entrypoints, dock islands, Unified Top Pill, Edge Panel, flyouts, themes, tray/sysstate, and Hub UI |
+| `crates/easydock` | `EasyDock.exe` & `EasyDockHub.exe` entrypoints, dock islands, Adaptive Double-Line Top Pill, Edge Panel, flyouts, themes, tray/sysstate, and Hub UI |
 | `crates/rf-glass` | Custom DirectComposition + Desktop Duplication HLSL refractive Liquid Glass, frosted Acrylic blur, and Translucent shader engine |
 | `crates/rf-win` | Windows shell integration, dock spring & layout geometry, taskbar suppression, audio mixer, and media/system state bridges |
 | `crates/rf-shellguard` | Self-hosted taskbar strip guard (`tbwork`) and safe multi-monitor work-area restoration |

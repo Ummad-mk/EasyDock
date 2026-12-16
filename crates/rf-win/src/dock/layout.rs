@@ -359,7 +359,7 @@ pub fn placement_area_on_edge(work: Rect, band: Option<Rect>, monitor: Rect, edg
 }
 
 /// Distance of the top-center pill from the top of the monitor, logical px.
-pub const MARGIN_TOP: f32 = 6.0;
+pub const MARGIN_TOP: f32 = 4.0;
 /// Distance of the collapsed edge handle from the screen edge, logical px.
 pub const EDGE_HANDLE_MARGIN: f32 = 2.0;
 /// Divider + padding width between the Start/Search half and Tools/Tray half of the unified top pill.
@@ -410,10 +410,10 @@ pub fn edge_panel_placement(glass: Rect, monitor: Rect, side_left: bool, scale: 
     Placement { window, glass }
 }
 
-/// Pure geometry for the compact idle Top-Center Dynamic-Island pill.
+/// Pure geometry for the compact idle Top-Center Dynamic-Island pill (supports both medium Clock Pill and slim Edge Strip).
 pub fn top_pill_idle_rect(monitor: Rect, width: f32, height: f32, scale: f32) -> Rect {
     let w = px(width.clamp(60.0, 420.0), scale).min(monitor.width().max(1)).max(1);
-    let h = px(height.clamp(22.0, 64.0), scale).min(monitor.height().max(1)).max(1);
+    let h = px(height.clamp(4.0, 64.0), scale).min(monitor.height().max(1)).max(1);
     let top = monitor.top + px(MARGIN_TOP, scale);
     let left = monitor.left + (monitor.width() - w) / 2;
     Rect::from_xywh(left, top, w, h)
@@ -452,7 +452,7 @@ pub fn top_pill_unified_rect(monitor: Rect, idle_w: f32, idle_h: f32, expanded_w
     let t = t.clamp(0.0, 1.0);
     let max_w = (monitor.width() - 2 * px(MARGIN_SIDE, scale)).max(1);
     let iw = px(idle_w.clamp(60.0, 420.0), scale).min(max_w);
-    let ih = px(idle_h.clamp(22.0, 64.0), scale).min(monitor.height().max(1));
+    let ih = px(idle_h.clamp(4.0, 64.0), scale).min(monitor.height().max(1));
     let ew = px(expanded_w.max(idle_w), scale).min(max_w);
     let eh = px(expanded_h.max(idle_h), scale).min(monitor.height().max(1));
     let w = (iw as f32 + (ew - iw) as f32 * t).round() as i32;

@@ -5,11 +5,11 @@ members = [
     "crates/rf-glass",
     "crates/rf-shellguard",
     "crates/rf-win",
-    "crates/cool-dock",
+    "crates/easydock",
 ]
 
 [workspace.package]
-version = "2.1.0"
+version = "2.2.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -35,8 +35,6 @@ image = { version = "0.25", default-features = false }
 rayon = "1"
 dirs = "6"
 chrono = "0.4"
-md-5 = "0.10"
-sha1 = "0.10"
 sha2 = "0.10"
 crc32fast = "1"
 regex = "1"

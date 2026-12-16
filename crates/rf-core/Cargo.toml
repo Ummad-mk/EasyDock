@@ -8,7 +8,6 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 thiserror.workspace = true
-log.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -17,6 +17,7 @@ pub struct KeyStep {
 pub const VK_LWIN: u16 = 0x5B;
 pub const VK_A: u16 = 0x41;
 pub const VK_N: u16 = 0x4E;
+pub const VK_S: u16 = 0x53;
 
 /// The steps of "hold the Windows key, tap `key`, release the Windows key" (no `key`: the Windows key alone).
 pub fn win_chord(key: Option<u16>) -> Vec<KeyStep> {
@@ -82,6 +83,11 @@ pub fn send(steps: &[KeyStep]) -> bool {
         })
         .collect();
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) as usize == inputs.len() }
+}
+
+/// The user clicked the Search box when EasyDock Start is off: open Windows Search (`Win+S`).
+pub fn search() -> bool {
+    send(&win_chord(Some(VK_S)))
 }
 
 /// The user clicked the Windows logo: open the Start menu.
