@@ -97,7 +97,7 @@ pub(crate) fn log_drive_holders(letter: char) {
     let _ = std::thread::Builder::new().name("drive-holders".into()).spawn(move || {
         let held = rf_win::holders::own_handles_on(letter);
         if held.is_empty() {
-            log::warn!("{letter}: none of cool-dock's own processes holds a file open on it: another program does");
+            log::warn!("{letter}: none of EasyDock's own processes holds a file open on it: another program does");
         }
         for line in held {
             log::warn!("{letter}: held open by {line}");
@@ -134,18 +134,24 @@ pub fn run_dock() {
     }
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        shell::exits::on_panic(info);
+        prev_hook(info);
+    }));
     rf_win::window::set_app_id("com.easydock.app");
     rf_win::shell::suppress_critical_error_dialogs();
     rf_win::thumbs::keep_gdiplus_alive();
 
     let Some((_dock_guard, dock_messages)) = dock::acquire() else {
+        shell::exits::log_exit(shell::exits::Exit::AnotherHost, "");
         return;
     };
 
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         rf_win::shell::mark_ui_thread();
         gpui_kit::init(cx);
-        rf_win::ui_watch::start("cool-dock");
+        rf_win::ui_watch::start("easydock");
 
         cx.set_global({
             let mut s = settings::Settings::load();
@@ -167,6 +173,7 @@ pub fn run_dock() {
         dock::run(Some(dock_messages), cx);
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
     });
+    shell::exits::after_run();
 }
 
 pub fn run_settings_app() {

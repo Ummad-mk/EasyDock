@@ -171,27 +171,27 @@ pub fn held_off_line(s: &Settings) -> Option<String> {
 
 #[cfg(test)]
 pub fn switch_title() -> &'static str {
-    t!("EasyDock'u kullan")
+    t!("rustyfiles Dock'unu kullan")
 }
 
 #[cfg(test)]
 pub fn switch_description() -> &'static str {
-    t!("Başlat, arama ve denetim merkeziyle ekranın altında üç yüzen ada.\nKendi masaüstümüz (duvar kâğıdı ve simgeler), Explorer'ınkinin üstünde.\nProgramların tepsi simgeleri Dock'ta.\nDock çalıştığı sürece Windows görev çubuğu gizlenir; Dock durunca geri gelir.\nWindows tuşu ve Alt+Tab, Windows'unkini değil EasyDock'unkini açar.")
+    t!("Başlat, arama ve denetim merkeziyle ekranın altında üç yüzen ada.\nKendi masaüstümüz (duvar kâğıdı ve simgeler), Explorer'ınkinin üstünde.\nProgramların tepsi simgeleri Dock'ta.\nDock çalıştığı sürece Windows görev çubuğu gizlenir; Dock durunca geri gelir.\nWindows tuşu ve Alt+Tab, Windows'unkini değil rustyfiles'ınkini açar.")
 }
 
 #[cfg(test)]
 pub fn keyboard_warning() -> &'static str {
-    t!("Windows tuşu ve Alt+Tab için klavye, sistem genelinde bir kancayla dinlenir.")
+    t!("Windows tuşu ve Alt+Tab için klavye, sistem genelinde bir kancayla dinlenir; yalnızca Windows tuşuna tek başına basmaya (ve Windows tuşuyla E ya da D'ye) ve Alt+Tab'a (açıkken Sekme, oklar, Enter, Esc ve Alt'ı bırakmaya da) bakılır, başka hiçbir tuşu saklamaz, kaydetmez ya da başka yere göndermez. Windows'un kendi Başlat menüsü ve öndeki programın menü çubuğu açılmasın diye tek bir görünmez, hiçbir şey yapmayan tuş gönderilir. Explorer kabuk değilken Win+E bir rustyfiles penceresi açar, Win+D masaüstünü gösterir; Windows tuşlu diğer kısayollara dokunulmaz. rustyfiles durursa ya da takılırsa Windows eski davranışına döner.")
 }
 
 #[cfg(test)]
 pub fn taskbar_warning() -> &'static str {
-    t!("Windows'un hiçbir görev çubuğu ayarı değiştirilmez. Görev çubuğu, Dock durunca geri gelir.")
+    t!("Windows'un hiçbir görev çubuğu ayarı değiştirilmez. Görev çubuğu, Dock durunca geri gelir. Dock beklenmedik biçimde ölürse küçük bir yardımcı program (rustyfiles-shellguard.exe) onu bir iki saniye içinde geri getirir; yardımcı çalışmıyorsa görev çubuğu hiç gizlenmez.")
 }
 
 #[cfg(test)]
 pub fn desktop_comes_with_the_dock() -> &'static str {
-    t!("Masaüstü Dock'la birlikte gelir.")
+    t!("Masaüstü Dock'la birlikte gelir: açıp kapatmak için Dock sayfasındaki Dock anahtarı kullanılır. Burada yalnızca masaüstünün kendi seçimleri vardır.")
 }
 
 #[cfg(test)]
@@ -239,9 +239,9 @@ impl Why {
     #[cfg(test)]
     pub fn line(self, part: Part) -> String {
         let what = match (self, part) {
-            (Why::GuardMissing, _) => t!("Görev çubuğu gizlenemedi: easydock-shellguard.exe program dosyasının yanında bulunamadı."),
-            (Why::GuardNotConfirmed, _) => t!("Görev çubuğu gizlenemedi: yardımcı program çalıştığını bildirmedi."),
-            (Why::GuardLost, _) => t!("Görev çubuğu geri getirildi: yardımcı program durdu."),
+            (Why::GuardMissing, _) => t!("Görev çubuğu gizlenemedi: rustyfiles-shellguard.exe program dosyasının yanında bulunamadı."),
+            (Why::GuardNotConfirmed, _) => t!("Görev çubuğu gizlenemedi: yardımcı program (rustyfiles-shellguard.exe) çalıştığını bildirmedi."),
+            (Why::GuardLost, _) => t!("Görev çubuğu geri getirildi: yardımcı program (rustyfiles-shellguard.exe) durdu."),
             (Why::RecordNotSaved, _) => t!("Görev çubuğu gizlenemedi: geri getirme kaydı yazılamadığı için hiçbir şey gizlenmez."),
             (Why::HookRefused, _) => t!("Windows tuşu ve Alt+Tab çalışmıyor: Windows klavye kancasını vermedi."),
             (Why::NotStarted, Part::Desktop) => t!("Masaüstü başlatılamadı."),

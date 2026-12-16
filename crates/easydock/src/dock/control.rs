@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use crate::settings::Settings;
 
 /// The single-instance group of the dock.
-pub const APP: &str = "cool-dock";
+pub const APP: &str = "easydock";
 
 /// What a message on the dock's pipe asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,9 +73,11 @@ pub fn plan(wanted: bool, running: bool) -> Step {
     }
 }
 
-/// `RUSTYFILES_NO_DOCK=1`: this rustyfiles never starts or stops a dock (automated runs, a second copy for testing).
+/// `EASYDOCK_NO_DOCK=1` (or legacy `RUSTYFILES_NO_DOCK`): disable starting or stopping a dock host (tests).
 fn disabled_by_environment() -> bool {
-    std::env::var_os("RUSTYFILES_NO_DOCK").is_some_and(|v| !v.is_empty() && v != "0")
+    std::env::var_os("EASYDOCK_NO_DOCK")
+        .or_else(|| std::env::var_os("RUSTYFILES_NO_DOCK"))
+        .is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// Whether this process may send the size slider's numbers to a dock: not a side process, not when `RUSTYFILES_NO_DOCK` is set, and not
@@ -543,7 +545,7 @@ mod tests {
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {
-        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, seasonal: true, hover_previews: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new()), shell: [false; 5], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, theme: crate::settings::ThemePref::System, adaptive_tone: false, opaque: false, translucent_opacity_pct: 38, layout_mode: crate::settings::DockLayoutMode::Classic, edge_side: crate::settings::EdgePanelSide::Right, edge_handle: [6, 140, 50, 80, 260], top_pill: [160, 32, 1, 1, 0] }
+        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, seasonal: true, hover_previews: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new()), shell: [false; 5], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, theme: crate::settings::ThemePref::System, adaptive_tone: true, opaque: false, translucent_opacity_pct: 38, layout_mode: crate::settings::DockLayoutMode::Classic, edge_side: crate::settings::EdgePanelSide::Right, edge_handle: [6, 140, 50, 80, 260], top_pill: [160, 32, 1, 1, 0] }
     }
 
     #[test]

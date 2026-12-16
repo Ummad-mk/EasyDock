@@ -1,5 +1,5 @@
 [package]
-name = "cool-dock"
+name = "easydock"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

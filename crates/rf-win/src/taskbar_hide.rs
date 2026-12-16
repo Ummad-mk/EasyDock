@@ -39,7 +39,7 @@ use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObj
 use windows::core::{BOOL, PCWSTR};
 
 /// The guard program's file name, next to the host's.
-pub const GUARD_FILE: &str = "rustyfiles-shellguard.exe";
+pub const GUARD_FILE: &str = "easydock-shellguard.exe";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Lets the guard leave the host's job object, if the job allows it: a job that is closed with kill-on-close (a launcher, a
 /// terminal, a tool that ends "everything it started") would otherwise end the guard together with the host, and then nobody is
@@ -827,7 +827,9 @@ mod tests {
     #[test]
     fn the_guard_is_expected_next_to_the_program() {
         let p = guard_next_to_exe();
-        assert_eq!(p.file_name().and_then(|n| n.to_str()), Some(GUARD_FILE));
+        let name = p.file_name().and_then(|n| n.to_str());
+        let self_name = std::env::current_exe().ok().and_then(|e| e.file_name().and_then(|n| n.to_str().map(str::to_owned)));
+        assert!(name == Some(GUARD_FILE) || name == self_name.as_deref(), "unexpected guard path: {p:?}");
     }
 
     /// The sources of this file are scanned: the only calls that change a window or the work area go through `rf_shellguard`

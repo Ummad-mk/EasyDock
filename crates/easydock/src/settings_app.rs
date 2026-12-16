@@ -1,4 +1,4 @@
-//! Standalone Cool Dock Settings desktop app: 5 focused categories for Layout & Mode,
+//! EasyDock Hub desktop settings app: focused categories for Layout & Mode,
 //! Appearance & Theme (including Translucent), Apps Edge Panel, Top Pill (Search & Tools),
 //! and System & Behavior. Changes save to `settings.toml` and notify the running dock live.
 
@@ -531,7 +531,7 @@ fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec
             ),
             card(p, L::Tag, "Show App Labels", Some("Display app titles next to or under icons."), sw("sa-labels", p, s.dock_labels, |st, v| st.dock_labels = v)),
             card(p, L::Eye, "Hover Window Previews", Some("Show live window thumbnails when resting the pointer on a running app."), sw("sa-previews", p, s.dock_hover_previews, |st, v| st.dock_hover_previews = v)),
-            card(p, L::Menu, "App Right-Click Menu", Some("Open Cool Dock's jump-list & pin menu on icon right-click."), sw("sa-app-menu", p, s.dock_app_menu, |st, v| st.dock_app_menu = v)),
+            card(p, L::Menu, "App Right-Click Menu", Some("Open EasyDock's jump-list & pin menu on icon right-click."), sw("sa-app-menu", p, s.dock_app_menu, |st, v| st.dock_app_menu = v)),
             section(p, "PLACES & ORDERING"),
             card(p, L::Trash, "Hide Recycle Bin", Some("Remove the Recycle Bin icon from the Apps dock."), sw("sa-hide-bin", p, s.dock_hide_recycle_bin, |st, v| st.dock_hide_recycle_bin = v)),
             card(p, L::Download, "Hide Downloads", Some("Remove the Downloads folder shortcut from the Apps dock."), sw("sa-hide-dl", p, s.dock_hide_downloads, |st, v| st.dock_hide_downloads = v)),

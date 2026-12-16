@@ -3030,29 +3030,45 @@ show_hidden = true").unwrap();
     }
 }
 
-/// Where data that can be rebuilt lives (remembered folder sizes): `%LOCALAPPDATA%\rustyfiles`,
-/// or `RUSTYFILES_CONFIG_DIR` when set, so test copies keep their data apart.
+/// Where rebuildable cache data lives: `%LOCALAPPDATA%\EasyDock`,
+/// or `EASYDOCK_CONFIG_DIR` when set so test copies keep their data apart.
 pub fn local_data_dir() -> Option<std::path::PathBuf> {
-    if let Some(d) = std::env::var_os("COOLDOCK_CONFIG_DIR").filter(|d| !d.is_empty()) {
+    if let Some(d) = std::env::var_os("EASYDOCK_CONFIG_DIR")
+        .or_else(|| std::env::var_os("COOLDOCK_CONFIG_DIR"))
+        .filter(|d| !d.is_empty())
+    {
         return Some(std::path::PathBuf::from(d));
     }
-    // the portable copy keeps everything in its own folder (issue 71)
+    // the portable copy keeps everything in its own folder
     if let Some(d) = rf_win::portable::data_dir() {
         return Some(d);
     }
-    dirs::data_local_dir().map(|d| d.join("cool-dock"))
+    dirs::data_local_dir().map(|d| d.join("EasyDock"))
 }
 
-/// `%APPDATA%\rustyfiles`, or `RUSTYFILES_CONFIG_DIR` when set (portable use, tests).
+/// `%APPDATA%\EasyDock`, or `EASYDOCK_CONFIG_DIR` when set (portable use, tests).
+/// On first run after upgrading from `cool-dock`, migrates `cool-dock\settings.toml` if `EasyDock\settings.toml` does not exist yet.
 pub fn app_dir() -> Option<std::path::PathBuf> {
-    if let Some(d) = std::env::var_os("COOLDOCK_CONFIG_DIR").filter(|d| !d.is_empty()) {
+    if let Some(d) = std::env::var_os("EASYDOCK_CONFIG_DIR")
+        .or_else(|| std::env::var_os("COOLDOCK_CONFIG_DIR"))
+        .filter(|d| !d.is_empty())
+    {
         return Some(std::path::PathBuf::from(d));
     }
-    // the portable copy: its own `data` folder (`rf_win::portable`, issue 71)
+    // the portable copy: its own `data` folder
     if let Some(d) = rf_win::portable::data_dir() {
         return Some(d);
     }
-    dirs::config_dir().map(|d| d.join("cool-dock"))
+    let cfg = dirs::config_dir()?;
+    let target = cfg.join("EasyDock");
+    let new_settings = target.join("settings.toml");
+    if !new_settings.exists() {
+        let old_settings = cfg.join("cool-dock").join("settings.toml");
+        if old_settings.is_file() && std::fs::create_dir_all(&target).is_ok() {
+            let _ = std::fs::copy(&old_settings, &new_settings);
+        }
+    }
+    Some(target)
 }
 
 #[cfg(test)]

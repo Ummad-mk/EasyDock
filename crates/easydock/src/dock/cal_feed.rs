@@ -106,7 +106,7 @@ fn tag(url: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     url.hash(&mut h);
-    format!("X-RUSTYFILES-FEED:{:016x}", h.finish())
+    format!("X-EASYDOCK-FEED:{:016x}", h.finish())
 }
 
 fn read_cache(url: &str) -> Vec<Event> {

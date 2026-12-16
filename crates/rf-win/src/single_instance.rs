@@ -24,7 +24,7 @@ use crate::wide::wide;
 /// the same reason: after an update the old main app that is still running sends `stop`, `reload` and `ping` to the name it knows, and
 /// a dock that listens under a new one would be deaf to it (and a second dock would be started beside it). Two sessions can still not
 /// meet, because every other session carries its number.
-const SESSION_SCOPED: &[&str] = &["rustyfiles-dock"];
+const SESSION_SCOPED: &[&str] = &["easydock", "rustyfiles-dock"];
 
 /// The sessions that keep the old, session-less names of the scoped groups.
 const LEGACY_SESSIONS: u32 = 1;
@@ -48,7 +48,10 @@ fn names_in_session(app: &str, session: u32) -> (String, String) {
     // A separate settings folder (tests, portable copies) is a separate instance group:
     // its second launch must not land in the user's everyday window. A portable copy has its own folder without the variable
     // (discussion 1208: started while the installed rustyfiles ran, it opened in the installed one's window).
-    let dir = std::env::var_os("RUSTYFILES_CONFIG_DIR").or_else(|| crate::portable::data_dir().map(|d| d.into_os_string()));
+    let dir = std::env::var_os("EASYDOCK_CONFIG_DIR")
+        .or_else(|| std::env::var_os("COOLDOCK_CONFIG_DIR"))
+        .or_else(|| std::env::var_os("RUSTYFILES_CONFIG_DIR"))
+        .or_else(|| crate::portable::data_dir().map(|d| d.into_os_string()));
     let suffix = match dir {
         Some(dir) => {
             use std::hash::{Hash, Hasher};
@@ -251,13 +254,11 @@ pub fn acquire(message: &str) -> Role {
     acquire_app(&instance_name(), message)
 }
 
-/// "rustyfiles", or "rustyfiles-NAME" with `RUSTYFILES_INSTANCE=NAME`: a copy that is a single
-/// instance of its own (the speed test's "already running" copy) and never forwards to, or
-/// receives from, the user's.
+/// "easydock", or "easydock-NAME" with `EASYDOCK_INSTANCE=NAME` (or `RUSTYFILES_INSTANCE`).
 pub fn instance_name() -> String {
-    match std::env::var("RUSTYFILES_INSTANCE") {
-        Ok(n) if !n.is_empty() => format!("rustyfiles-{n}"),
-        _ => "rustyfiles".to_string(),
+    match std::env::var("EASYDOCK_INSTANCE").or_else(|_| std::env::var("RUSTYFILES_INSTANCE")) {
+        Ok(n) if !n.is_empty() => format!("easydock-{n}"),
+        _ => "easydock".to_string(),
     }
 }
 
@@ -411,31 +412,29 @@ mod app_tests {
 
     #[test]
     fn apps_have_separate_names() {
-        let (m1, p1) = names_for("rustyfiles");
-        let (m2, p2) = names_for("directlook");
+        let (m1, p1) = names_for("easydock");
+        let (m2, p2) = names_for("easydock-hub");
         assert_ne!(m1, m2);
         assert_ne!(p1, p2);
-        assert!(p2.contains("directlook"));
+        assert!(p2.contains("easydock-hub"));
     }
 
     #[test]
     fn the_shell_host_group_is_told_apart_by_session_and_the_others_are_not() {
-        let (m1, p1) = names_in_session("rustyfiles-dock", 1);
-        let (m2, p2) = names_in_session("rustyfiles-dock", 2);
-        let (m3, p3) = names_in_session("rustyfiles-dock", 3);
+        let (m1, p1) = names_in_session("easydock", 1);
+        let (m2, p2) = names_in_session("easydock", 2);
+        let (m3, p3) = names_in_session("easydock", 3);
         assert_ne!(p1, p2, "a pipe is machine-wide: it must carry the session");
         assert_ne!(p2, p3);
         assert_ne!(m1, m2);
         assert_ne!(m2, m3);
         assert!(m1.starts_with("Local\\"), "the mutex stays in the per-session namespace");
-        // the console session keeps the name an older copy computes, so that an old main app still reaches a newer dock
-        assert_eq!(names_in_session("rustyfiles-dock", 0), (m1.clone(), p1.clone()));
+        // the console session keeps the base name
+        assert_eq!(names_in_session("easydock", 0), (m1.clone(), p1.clone()));
         assert!(!p1.contains("-s1"), "{p1}");
-        // the same session, the same name: a second --dock or --shell finds the first
-        assert_eq!(names_in_session("rustyfiles-dock", 1), (m1, p1));
-        // the main app and DirectLook keep the names older copies know
-        assert_eq!(names_in_session("rustyfiles", 1), names_in_session("rustyfiles", 2));
-        assert_eq!(names_in_session("directlook", 1), names_in_session("directlook", 5));
+        // the same session, the same name: a second instance finds the first
+        assert_eq!(names_in_session("easydock", 1), (m1, p1));
+        assert_eq!(names_in_session("easydock-hub", 1), names_in_session("easydock-hub", 2));
         assert!(session_id() < 1_000_000);
     }
 
