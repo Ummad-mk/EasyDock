@@ -1048,10 +1048,12 @@ impl Render for RightIsland {
             let fg = pal.text().hsla();
             let unread = badge.filter(|&n| n > 0);
             let accent: Hsla = gpui_kit::rgb(super::host::env_on(mon, cx).accent).into();
+            let pill_box = super::host::glass_box_logical_on(mon, Kind::Right, cx);
             return super::host::island_box(pal, fallback, k)
                 .id("top-pill-idle")
                 .relative()
-                .size_full()
+                .when_some(pill_box, |d, [_, _, w, h]| d.w(px(w)).h(px(h)))
+                .when(pill_box.is_none(), |d| d.size_full())
                 .rounded_full()
                 .when(fallback, |d| d.border_1().border_color(rim))
                 .when(top_compact < 0.5, |d| d.px(px(14.0)))
@@ -1061,7 +1063,7 @@ impl Render for RightIsland {
                 .gap(px(8.0))
                 .on_mouse_up(MouseButton::Right, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.right_click(ev.position, true, cx)))
                 .when(grip_alpha > 0.02, |d| {
-                    d.child(div().opacity(grip_alpha).w(px(52.0 * k)).h(px(3.0)).rounded_full().bg(grip))
+                    d.child(div().opacity(grip_alpha).w(px(48.0 * k)).h(px(3.0)).rounded_full().bg(grip))
                 })
                 .when(tp.show_clock_in_idle && clock_alpha > 0.02, |d| {
                     d.child(div().opacity(clock_alpha).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(self.lines.time.clone()))

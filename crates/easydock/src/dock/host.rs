@@ -307,6 +307,21 @@ pub fn insets_on(mon: MonId, kind: Kind, cx: &App) -> Insets {
     insets
 }
 
+/// Logical `[left, top, width, height]` of an island's glass inside its window (independent of any Win32 minimum window clamp).
+pub fn glass_box_logical_on(mon: MonId, kind: Kind, cx: &App) -> Option<[f32; 4]> {
+    let (geo, drop, edge) = cx
+        .try_global::<Host>()
+        .and_then(|h| h.dock(mon).and_then(|d| d.geo.map(|g| (g, d.side_drop, h.prefs.position))))?;
+    let pl = geo.placement(kind);
+    let g = if kind != Kind::Middle {
+        lowered_on_edge(pl.glass_in_window(), drop, edge)
+    } else {
+        pl.glass_in_window()
+    };
+    let s = geo.scale.max(0.1);
+    Some([g[0] / s, g[1] / s, (g[2] / s).max(1.0), (g[3] / s).max(1.0)])
+}
+
 /// ONE MONITOR'S DOCK: the value the host keeps a list of. See the top of this file.
 struct Dock {
     id: MonId,
@@ -676,11 +691,11 @@ pub fn middle_vertical(cx: &App) -> bool {
 }
 
 pub fn edge_panel_collapsed(mon: MonId, cx: &App) -> bool {
-    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.edge_anim <= 0.02))
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.edge_anim <= 0.0005))
 }
 
 pub fn edge_panel_closing(mon: MonId, cx: &App) -> bool {
-    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.edge_open && d.edge_anim > 0.02))
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.edge_open && d.edge_anim > 0.0005))
 }
 
 pub fn edge_panel_anim(mon: MonId, cx: &App) -> Option<f32> {
@@ -1276,8 +1291,18 @@ struct Frame<V: Render + 'static> {
 
 impl<V: Render + 'static> Render for Frame<V> {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let [l, t, r, b] = if self.inset { insets_on(self.mon, self.kind, cx).margins } else { [0.0; 4] };
-        div().size_full().pl(px(l)).pt(px(t)).pr(px(r)).pb(px(b)).child(self.inner.clone())
+        if !self.inset {
+            return div().size_full().child(self.inner.clone()).into_any_element();
+        }
+        if let Some([l, t, w, h]) = glass_box_logical_on(self.mon, self.kind, cx) {
+            return div()
+                .size_full()
+                .relative()
+                .child(div().absolute().left(px(l)).top(px(t)).w(px(w)).h(px(h)).child(self.inner.clone()))
+                .into_any_element();
+        }
+        let [l, t, r, b] = insets_on(self.mon, self.kind, cx).margins;
+        div().size_full().pl(px(l)).pt(px(t)).pr(px(r)).pb(px(b)).child(self.inner.clone()).into_any_element()
     }
 }
 

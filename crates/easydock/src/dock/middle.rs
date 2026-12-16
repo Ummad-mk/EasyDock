@@ -1403,12 +1403,12 @@ impl Render for MiddleIsland {
             if self.presence.is_in() {
                 self.presence.leave(self.now_ms());
             }
-            let inset = host::insets_on(mon, Kind::Middle, cx);
-            let [ml, mt, mr, mb] = inset.margins;
             let size = window.viewport_size();
             let (pw, ph) = (f32::from(size.width), f32::from(size.height));
-            let gw = (pw - ml - mr).max(3.0);
-            let gh = (ph - mt - mb).max(20.0);
+            let [ml, mt, gw, gh] = host::glass_box_logical_on(mon, Kind::Middle, cx).unwrap_or_else(|| {
+                let [ml, mt, mr, mb] = host::insets_on(mon, Kind::Middle, cx).margins;
+                [ml, mt, (pw - ml - mr).max(3.0), (ph - mt - mb).max(20.0)]
+            });
             let glass_px = [ml * env.scale, mt * env.scale, gw * env.scale, gh * env.scale];
             let r = (gw * 0.5).max(2.0);
             let parts = hit::parts(glass_px, r * env.scale, &[], (pw * env.scale).round() as i32, (ph * env.scale).round() as i32);
@@ -1632,9 +1632,11 @@ impl Render for MiddleIsland {
         let (physical_glass, content_opacity) = match edge_anim {
             Some(ea) if ea < 1.0 => {
                 let s_t = ea.clamp(0.0, 1.0);
-                let min_w = (8.0 * env.scale).min(physical_glass[2]);
+                let ep = cx.global::<Settings>().dock_edge_panel;
+                let min_w = (ep.handle_width.clamp(4.0, 32.0) * env.scale).min(physical_glass[2]);
+                let min_h = (ep.handle_height.clamp(40.0, 480.0) * env.scale).min(physical_glass[3]);
                 let gw = min_w + (physical_glass[2] - min_w) * s_t;
-                let gh = (physical_glass[3] * (0.48 + 0.52 * s_t)).min(physical_glass[3]);
+                let gh = min_h + (physical_glass[3] - min_h) * s_t;
                 let gx = if left_edge { physical_glass[0] } else { physical_glass[0] + physical_glass[2] - gw };
                 let gy = physical_glass[1] + (physical_glass[3] - gh) * 0.5;
                 let u = ((ea - 0.14) / 0.76).clamp(0.0, 1.0);
