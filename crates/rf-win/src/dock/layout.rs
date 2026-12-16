@@ -359,7 +359,7 @@ pub fn placement_area_on_edge(work: Rect, band: Option<Rect>, monitor: Rect, edg
 }
 
 /// Distance of the top-center pill from the top of the monitor, logical px.
-pub const MARGIN_TOP: f32 = 6.0;
+pub const MARGIN_TOP: f32 = 4.0;
 /// Distance of the collapsed edge handle from the screen edge, logical px.
 pub const EDGE_HANDLE_MARGIN: f32 = 2.0;
 /// Divider + padding width between the Start/Search half and Tools/Tray half of the unified top pill.
