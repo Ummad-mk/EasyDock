@@ -16,7 +16,7 @@ use crate::settings::{
     Settings, ThemePref, TopPillIdleStyle,
 };
 use crate::settings_view::{
-    SliderSpec, button, card, dropdown, hg_focus, section, shell, slider_dragged, slider_for, sw,
+    SliderSpec, button, card, dropdown, hg_focus, section, shell, slider_dragged, slider_for, sw, switch,
 };
 use crate::theme::{self, Palette};
 
@@ -89,12 +89,17 @@ impl Category {
 pub struct SettingsAppView {
     category: Category,
     scroll: ScrollHandle,
+    run_at_startup: bool,
 }
 
 impl SettingsAppView {
     fn new(window: &mut Window, _cx: &mut Context<Self>) -> Self {
         crate::look::window::apply_app_icon(window);
-        Self { category: Category::Layout, scroll: ScrollHandle::new() }
+        Self {
+            category: Category::Layout,
+            scroll: ScrollHandle::new(),
+            run_at_startup: rf_win::startup::autostart::is_enabled(),
+        }
     }
 }
 
@@ -279,7 +284,14 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
     )
 }
 
-fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+fn build_category(
+    cat: Category,
+    p: &Palette,
+    s: &Settings,
+    run_at_startup: bool,
+    on_startup_toggle: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &mut App,
+) -> Vec<AnyElement> {
     match cat {
         Category::Layout => {
             let ep = s.dock_edge_panel;
@@ -622,6 +634,13 @@ fn build_category(cat: Category, p: &Palette, s: &Settings, cx: &mut App) -> Vec
         Category::System => vec![
             section(p, "DOCK LIFECYCLE"),
             card(p, L::Power, "Enable EasyDock", Some("Start or stop the EasyDock overlay process."), sw("sa-dock-enabled", p, s.dock_enabled, |st, v| st.dock_enabled = v)),
+            card(
+                p,
+                L::Play,
+                "Start EasyDock at Windows Startup",
+                Some("Automatically launch EasyDock when you sign in so you don't have to run the executable after restarting."),
+                switch("sa-run-at-startup", p, run_at_startup, on_startup_toggle),
+            ),
             card(p, L::EyeOff, "Hide Windows Taskbar", Some("Hide the built-in Windows taskbar while EasyDock is running."), sw("sa-hide-tb", p, s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)),
             card(p, L::Monitor, "Show on All Monitors", Some("Display EasyDock across every connected monitor."), sw("sa-all-mons", p, s.dock_all_monitors, |st, v| st.dock_all_monitors = v)),
             section(p, "CLASSIC BEHAVIOUR & ANIMATIONS"),
@@ -667,7 +686,22 @@ impl Render for SettingsAppView {
         let p = Palette::for_window(window);
         let s = cx.global::<Settings>().clone();
         let active = self.category;
-        let items = build_category(active, &p, &s, cx);
+        let run_at_startup = self.run_at_startup;
+        let view_handle = cx.entity().downgrade();
+        let on_startup_toggle = move |_window: &mut Window, cx: &mut App| {
+            let target = !run_at_startup;
+            if let Err(err) = rf_win::startup::autostart::set_enabled(target) {
+                log::warn!("easydock hub: failed to update Windows startup entry: {err}");
+            }
+            let actual = rf_win::startup::autostart::is_enabled();
+            if let Some(view) = view_handle.upgrade() {
+                view.update(cx, |me, cx| {
+                    me.run_at_startup = actual;
+                    cx.notify();
+                });
+            }
+        };
+        let items = build_category(active, &p, &s, run_at_startup, on_startup_toggle, cx);
 
         let nav = Category::ALL.into_iter().map(|cat| {
             let selected = cat == active;

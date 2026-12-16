@@ -53,6 +53,7 @@
 //!   them too, and the shell guard does not start the shell in Safe Mode at all.
 
 pub mod approved;
+pub mod autostart;
 pub mod collect;
 pub mod command;
 pub mod gate;
