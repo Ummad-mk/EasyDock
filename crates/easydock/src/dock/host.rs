@@ -375,6 +375,7 @@ struct Dock {
     edge_to: f32,
     edge_started_ms: u64,
     edge_settle_ms: u32,
+    edge_spring_ms: f32,
     edge_anim_gen: u32,
     /// Split mode (`EdgeAndTopPill`): whether the Top-Center Pill is expanded to show Search + Tools (true) or idle (false).
     top_pill_open: bool,
@@ -387,6 +388,7 @@ struct Dock {
     top_to: f32,
     top_started_ms: u64,
     top_settle_ms: u32,
+    top_spring_ms: f32,
     top_anim_gen: u32,
     /// Whether any visible app window is currently maximized on this monitor (Adaptive Top Pill mode).
     top_has_max: bool,
@@ -578,7 +580,7 @@ fn split_left_section_width(search: crate::settings::DockSearch) -> f32 {
 }
 
 const EDGE_STRIP_IDLE_W: f32 = 136.0;
-const EDGE_STRIP_IDLE_H: f32 = 10.0;
+const EDGE_STRIP_IDLE_H: f32 = 12.0;
 
 fn split_compact_target(style: crate::settings::TopPillIdleStyle, has_max: bool) -> f32 {
     match style {
@@ -691,11 +693,15 @@ pub fn middle_vertical(cx: &App) -> bool {
 }
 
 pub fn edge_panel_collapsed(mon: MonId, cx: &App) -> bool {
-    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.edge_anim <= 0.0005))
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.edge_anim <= 0.0))
 }
 
 pub fn edge_panel_closing(mon: MonId, cx: &App) -> bool {
-    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.edge_open && d.edge_anim > 0.0005))
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.edge_open && d.edge_anim > 0.0))
+}
+
+pub fn edge_panel_open(mon: MonId, cx: &App) -> bool {
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.edge_open))
 }
 
 pub fn edge_panel_anim(mon: MonId, cx: &App) -> Option<f32> {
@@ -713,7 +719,7 @@ fn apply_split_frame(mon: MonId, target_kind: Kind, cx: &mut App) {
     let Some(dock) = host.dock(mon) else { return };
     let Some(geo) = host.compute_geo(dock) else { return };
     let pl = geo.placement(target_kind);
-    let mut right_job: Option<(isize, Rc<RefCell<IslandGlass>>, [f32; 4], Option<Vec<hit::Part>>)> = None;
+    let mut right_job: Option<(isize, AnyWindowHandle, Rc<RefCell<IslandGlass>>, [f32; 4], Option<Vec<hit::Part>>)> = None;
     let mut notify_entity_middle = None;
     let mut notify_entity_right = None;
     if let Some(dock) = host.dock_mut(mon) {
@@ -722,17 +728,17 @@ fn apply_split_frame(mon: MonId, target_kind: Kind, cx: &mut App) {
             notify_entity_middle = dock.middle.clone();
         } else {
             notify_entity_right = dock.right.clone();
-            if let Some((hwnd, glass)) = dock.placed_of(target_kind).map(|p| (p.hwnd, p.glass.clone())) {
+            if let Some((hwnd, handle, glass)) = dock.placed_of(target_kind).map(|p| (p.hwnd, p.handle, p.glass.clone())) {
                 let parts = side_parts(&pl, geo.side_unit, 0, edge);
                 let changed = region_differs(dock.right_region.as_deref(), &parts);
                 if changed {
                     dock.right_region = Some(parts.clone());
                 }
-                right_job = Some((hwnd, glass, pl.glass_in_window(), changed.then_some(parts)));
+                right_job = Some((hwnd, handle, glass, pl.glass_in_window(), changed.then_some(parts)));
             }
         }
     }
-    if let Some((hwnd, glass, shape, maybe_parts)) = right_job {
+    if let Some((hwnd, handle, glass, shape, maybe_parts)) = right_job {
         if let Some(parts) = maybe_parts {
             on_message_loop(cx, move || {
                 hit::set_region(hwnd, &parts);
@@ -741,6 +747,7 @@ fn apply_split_frame(mon: MonId, target_kind: Kind, cx: &mut App) {
         } else {
             glass.borrow_mut().set_shape(shape);
         }
+        let _ = handle.update(cx, |_, window, _| window.refresh());
     }
     if let Some(e) = notify_entity_middle {
         e.update(cx, |_, cx| cx.notify());
@@ -750,15 +757,18 @@ fn apply_split_frame(mon: MonId, target_kind: Kind, cx: &mut App) {
     }
 }
 
-const SPLIT_SPRING_MS: f32 = 380.0;
+/// Critically damped Apple HIG spring timings: deliberate entrance, crisper underplayed exit.
+const SPLIT_EXPAND_SPRING_MS: f32 = 380.0;
+const SPLIT_COLLAPSE_SPRING_MS: f32 = 280.0;
+const SPLIT_MORPH_SPRING_MS: f32 = 320.0;
 const SPLIT_SETTLE_EPS: f32 = 0.0008;
 
-fn split_spring_state(from: f32, to: f32, vel: f32, started_ms: u64, settle_ms: u32, now_ms: u64) -> (f32, f32, bool) {
+fn split_spring_state(from: f32, to: f32, vel: f32, started_ms: u64, settle_ms: u32, spring_ms: f32, now_ms: u64) -> (f32, f32, bool) {
     let elapsed = now_ms.saturating_sub(started_ms);
     if settle_ms == 0 || elapsed >= u64::from(settle_ms) {
         return (to, 0.0, true);
     }
-    let spring = rf_win::dock::spring::Spring::smooth(SPLIT_SPRING_MS);
+    let spring = rf_win::dock::spring::Spring::smooth(spring_ms.max(120.0));
     let (err, v) = spring.at(from - to, vel, elapsed as f32);
     ((to + err).clamp(0.0, 1.0), v, false)
 }
@@ -769,25 +779,28 @@ fn animate_split_spring(mon: MonId, target_kind: Kind, open: bool, cx: &mut App)
     let Some(host) = host_mut(cx) else { return };
     let Some(dock) = host.dock_mut(mon) else { return };
     let to = if open { 1.0 } else { 0.0 };
+    let spring_ms = if open { SPLIT_EXPAND_SPRING_MS } else { SPLIT_COLLAPSE_SPRING_MS };
     let (anim_val, anim_gen, needs_swapchain_grow) = if target_kind == Kind::Middle {
         dock.edge_anim_gen = dock.edge_anim_gen.wrapping_add(1);
-        let (cur_x, cur_v, _) = split_spring_state(dock.edge_from, dock.edge_to, dock.edge_vel, dock.edge_started_ms, dock.edge_settle_ms, now);
+        let (cur_x, cur_v, _) = split_spring_state(dock.edge_from, dock.edge_to, dock.edge_vel, dock.edge_started_ms, dock.edge_settle_ms, dock.edge_spring_ms, now);
         if !animations_on || (cur_x - to).abs() < 0.002 && cur_v.abs() < 0.0005 {
             dock.edge_anim = to;
             dock.edge_from = to;
             dock.edge_to = to;
             dock.edge_vel = 0.0;
             dock.edge_settle_ms = 0;
+            dock.edge_spring_ms = spring_ms;
             dock.edge_started_ms = now;
             request_layout(cx);
             return;
         }
         let grow = open && cur_x <= 0.0;
-        let spring = rf_win::dock::spring::Spring::smooth(SPLIT_SPRING_MS);
+        let spring = rf_win::dock::spring::Spring::smooth(spring_ms);
         dock.edge_from = cur_x;
         dock.edge_to = to;
         dock.edge_vel = cur_v;
         dock.edge_started_ms = now;
+        dock.edge_spring_ms = spring_ms;
         dock.edge_settle_ms = spring.settle_ms(cur_x - to, cur_v, SPLIT_SETTLE_EPS).ceil().min(2000.0) as u32;
         if grow {
             dock.edge_anim = 0.001;
@@ -795,23 +808,25 @@ fn animate_split_spring(mon: MonId, target_kind: Kind, open: bool, cx: &mut App)
         (dock.edge_anim, dock.edge_anim_gen, grow)
     } else {
         dock.top_anim_gen = dock.top_anim_gen.wrapping_add(1);
-        let (cur_x, cur_v, _) = split_spring_state(dock.top_from, dock.top_to, dock.top_vel, dock.top_started_ms, dock.top_settle_ms, now);
+        let (cur_x, cur_v, _) = split_spring_state(dock.top_from, dock.top_to, dock.top_vel, dock.top_started_ms, dock.top_settle_ms, dock.top_spring_ms, now);
         if !animations_on || (cur_x - to).abs() < 0.002 && cur_v.abs() < 0.0005 {
             dock.top_anim = to;
             dock.top_from = to;
             dock.top_to = to;
             dock.top_vel = 0.0;
             dock.top_settle_ms = 0;
+            dock.top_spring_ms = spring_ms;
             dock.top_started_ms = now;
             request_layout(cx);
             return;
         }
         let grow = open && cur_x <= 0.0;
-        let spring = rf_win::dock::spring::Spring::smooth(SPLIT_SPRING_MS);
+        let spring = rf_win::dock::spring::Spring::smooth(spring_ms);
         dock.top_from = cur_x;
         dock.top_to = to;
         dock.top_vel = cur_v;
         dock.top_started_ms = now;
+        dock.top_spring_ms = spring_ms;
         dock.top_settle_ms = spring.settle_ms(cur_x - to, cur_v, SPLIT_SETTLE_EPS).ceil().min(2000.0) as u32;
         if grow {
             dock.top_anim = 0.001;
@@ -833,14 +848,14 @@ fn animate_split_spring(mon: MonId, target_kind: Kind, open: bool, cx: &mut App)
                     if d.edge_anim_gen != anim_gen {
                         return false;
                     }
-                    let (x, _, settled) = split_spring_state(d.edge_from, d.edge_to, d.edge_vel, d.edge_started_ms, d.edge_settle_ms, t);
+                    let (x, _, settled) = split_spring_state(d.edge_from, d.edge_to, d.edge_vel, d.edge_started_ms, d.edge_settle_ms, d.edge_spring_ms, t);
                     d.edge_anim = if settled { d.edge_to } else { x };
                     (d.edge_anim, settled)
                 } else {
                     if d.top_anim_gen != anim_gen {
                         return false;
                     }
-                    let (x, _, settled) = split_spring_state(d.top_from, d.top_to, d.top_vel, d.top_started_ms, d.top_settle_ms, t);
+                    let (x, _, settled) = split_spring_state(d.top_from, d.top_to, d.top_vel, d.top_started_ms, d.top_settle_ms, d.top_spring_ms, t);
                     d.top_anim = if settled { d.top_to } else { x };
                     (d.top_anim, settled)
                 };
@@ -895,6 +910,7 @@ fn animate_top_compact(mon: MonId, to: f32, cx: &mut App) {
         dock.top_compact_vel,
         dock.top_compact_started_ms,
         dock.top_compact_settle_ms,
+        SPLIT_MORPH_SPRING_MS,
         now,
     );
     if !animations_on || (cur_x - to).abs() < 0.002 && cur_v.abs() < 0.0005 {
@@ -908,7 +924,7 @@ fn animate_top_compact(mon: MonId, to: f32, cx: &mut App) {
         return;
     }
     let grow_bounds = to < cur_x && (cur_x >= 0.999 || cur_x <= 0.001);
-    let spring = rf_win::dock::spring::Spring::smooth(SPLIT_SPRING_MS);
+    let spring = rf_win::dock::spring::Spring::smooth(SPLIT_MORPH_SPRING_MS);
     dock.top_compact_from = cur_x;
     dock.top_compact_to = to;
     dock.top_compact_vel = cur_v;
@@ -938,6 +954,7 @@ fn animate_top_compact(mon: MonId, to: f32, cx: &mut App) {
                     d.top_compact_vel,
                     d.top_compact_started_ms,
                     d.top_compact_settle_ms,
+                    SPLIT_MORPH_SPRING_MS,
                     t,
                 );
                 d.top_compact = if settled { d.top_compact_to } else { x };
@@ -2103,6 +2120,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         edge_to: 0.0,
         edge_started_ms: 0,
         edge_settle_ms: 0,
+        edge_spring_ms: SPLIT_EXPAND_SPRING_MS,
         edge_anim_gen: 0,
         top_pill_open: false,
         top_hover_since: None,
@@ -2113,6 +2131,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         top_to: 0.0,
         top_started_ms: 0,
         top_settle_ms: 0,
+        top_spring_ms: SPLIT_EXPAND_SPRING_MS,
         top_anim_gen: 0,
         top_has_max,
         right_region: None,
@@ -3316,6 +3335,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         edge_to: 0.0,
         edge_started_ms: 0,
         edge_settle_ms: 0,
+        edge_spring_ms: SPLIT_EXPAND_SPRING_MS,
         edge_anim_gen: 0,
         top_pill_open: false,
         top_hover_since: None,
@@ -3326,6 +3346,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         top_to: 0.0,
         top_started_ms: 0,
         top_settle_ms: 0,
+        top_spring_ms: SPLIT_EXPAND_SPRING_MS,
         top_anim_gen: 0,
         top_has_max: initial_has_max,
         right_region: None,

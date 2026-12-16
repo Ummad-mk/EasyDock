@@ -1030,14 +1030,15 @@ impl Render for RightIsland {
         // Unified Dynamic-Island Top-Center Pill in EdgeAndTopPill mode.
         let top_pill = super::host::top_pill_anim(mon, cx);
         let top_compact = super::host::top_pill_compact(mon, cx);
-        if let Some((_, anim)) = top_pill
-            && anim <= 0.14
+        if let Some((top_open, anim)) = top_pill
+            && anim <= if top_open { 0.16 } else { 0.24 }
         {
             let smooth = |x: f32| {
                 let u = x.clamp(0.0, 1.0);
                 u * u * (3.0 - 2.0 * u)
             };
-            let idle_alpha = smooth((0.14 - anim) / 0.14);
+            let idle_cutoff = if top_open { 0.16 } else { 0.24 };
+            let idle_alpha = smooth((idle_cutoff - anim) / idle_cutoff);
             let clock_alpha = idle_alpha * (1.0 - smooth((top_compact - 0.08) / 0.42));
             let grip_alpha = idle_alpha * smooth((top_compact - 0.35) / 0.45);
             let tp = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_top_pill).unwrap_or_default();
@@ -1049,11 +1050,16 @@ impl Render for RightIsland {
             let unread = badge.filter(|&n| n > 0);
             let accent: Hsla = gpui_kit::rgb(super::host::env_on(mon, cx).accent).into();
             let pill_box = super::host::glass_box_logical_on(mon, Kind::Right, cx);
+            let (pill_w, pill_h) = pill_box.map_or((136.0 * k, 12.0 * k), |[_, _, w, h]| (w, h));
+            let grip_w = (48.0 * k).min((pill_w - 16.0).max(16.0));
+            let grip_h = 3.0_f32.min((pill_h * 0.4).max(2.0));
+            let grip_left = ((pill_w - grip_w) * 0.5).max(0.0);
+            let grip_top = ((pill_h - grip_h) * 0.5).max(0.0);
             return super::host::island_box(pal, fallback, k)
                 .id("top-pill-idle")
                 .relative()
-                .when_some(pill_box, |d, [_, _, w, h]| d.w(px(w)).h(px(h)))
-                .when(pill_box.is_none(), |d| d.size_full())
+                .w(px(pill_w))
+                .h(px(pill_h))
                 .rounded_full()
                 .when(fallback, |d| d.border_1().border_color(rim))
                 .when(top_compact < 0.5, |d| d.px(px(14.0)))
@@ -1063,7 +1069,17 @@ impl Render for RightIsland {
                 .gap(px(8.0))
                 .on_mouse_up(MouseButton::Right, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.right_click(ev.position, true, cx)))
                 .when(grip_alpha > 0.02, |d| {
-                    d.child(div().opacity(grip_alpha).w(px(48.0 * k)).h(px(3.0)).rounded_full().bg(grip))
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(grip_left))
+                            .top(px(grip_top))
+                            .opacity(grip_alpha)
+                            .w(px(grip_w))
+                            .h(px(grip_h))
+                            .rounded_full()
+                            .bg(grip),
+                    )
                 })
                 .when(tp.show_clock_in_idle && clock_alpha > 0.02, |d| {
                     d.child(div().opacity(clock_alpha).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(self.lines.time.clone()))
@@ -1232,8 +1248,13 @@ impl Render for RightIsland {
                         .bg(pal.separator().hsla()),
                 )
         });
-        let row_opacity = top_pill.map_or(1.0, |(_, a)| {
-            let u = ((a - 0.16) / 0.72).clamp(0.0, 1.0);
+        let row_opacity = top_pill.map_or(1.0, |(open, a)| {
+            // Choreographed Apple HIG opacity: fade in after decor leads on expand; clear out early on collapse.
+            let u = if open {
+                ((a - 0.20) / 0.65).clamp(0.0, 1.0)
+            } else {
+                ((a - 0.32) / 0.60).clamp(0.0, 1.0)
+            };
             u * u * (3.0 - 2.0 * u)
         });
 

@@ -1403,12 +1403,22 @@ impl Render for MiddleIsland {
             if self.presence.is_in() {
                 self.presence.leave(self.now_ms());
             }
+            let ep = cx.global::<Settings>().dock_edge_panel;
+            let max_gw = ep.handle_width.clamp(4.0, 32.0);
+            let max_gh = ep.handle_height.clamp(40.0, 480.0);
             let size = window.viewport_size();
             let (pw, ph) = (f32::from(size.width), f32::from(size.height));
-            let [ml, mt, gw, gh] = host::glass_box_logical_on(mon, Kind::Middle, cx).unwrap_or_else(|| {
+            let [mut ml, mut mt, gw, gh] = host::glass_box_logical_on(mon, Kind::Middle, cx).unwrap_or_else(|| {
                 let [ml, mt, mr, mb] = host::insets_on(mon, Kind::Middle, cx).margins;
                 [ml, mt, (pw - ml - mr).max(3.0), (ph - mt - mb).max(20.0)]
             });
+            let (gw, gh) = (gw.min(max_gw).max(3.0), gh.min(max_gh).max(20.0));
+            if ep.side != crate::settings::EdgePanelSide::Left && pw > gw {
+                ml = ml.max((pw - gw - 6.0).max(0.0));
+            }
+            if ph > gh {
+                mt = mt.clamp(0.0, (ph - gh).max(0.0));
+            }
             let glass_px = [ml * env.scale, mt * env.scale, gw * env.scale, gh * env.scale];
             let r = (gw * 0.5).max(2.0);
             let parts = hit::parts(glass_px, r * env.scale, &[], (pw * env.scale).round() as i32, (ph * env.scale).round() as i32);
@@ -1629,7 +1639,8 @@ impl Render for MiddleIsland {
         };
         let physical_glass = mirror_left(physical(glass_px));
         let edge_anim = host::edge_panel_anim(mon, cx);
-        let (physical_glass, content_opacity) = match edge_anim {
+        let edge_open = host::edge_panel_open(mon, cx);
+        let (physical_glass, content_opacity, handle_grip_alpha) = match edge_anim {
             Some(ea) if ea < 1.0 => {
                 let s_t = ea.clamp(0.0, 1.0);
                 let ep = cx.global::<Settings>().dock_edge_panel;
@@ -1639,10 +1650,19 @@ impl Render for MiddleIsland {
                 let gh = min_h + (physical_glass[3] - min_h) * s_t;
                 let gx = if left_edge { physical_glass[0] } else { physical_glass[0] + physical_glass[2] - gw };
                 let gy = physical_glass[1] + (physical_glass[3] - gh) * 0.5;
-                let u = ((ea - 0.14) / 0.76).clamp(0.0, 1.0);
-                ([gx, gy, gw, gh], u * u * (3.0 - 2.0 * u))
+                // Apple HIG choreography: icons land after glass glides in on expand, and clear out early on collapse.
+                let u = if edge_open {
+                    ((ea - 0.22) / 0.66).clamp(0.0, 1.0)
+                } else {
+                    ((ea - 0.34) / 0.60).clamp(0.0, 1.0)
+                };
+                let c_op = u * u * (3.0 - 2.0 * u);
+                // Smoothly crossfade the vertical Edge Handle grip in during the final tail of collapse.
+                let g_u = ((0.24 - ea) / 0.24).clamp(0.0, 1.0);
+                let g_op = g_u * g_u * (3.0 - 2.0 * g_u);
+                ([gx, gy, gw, gh], c_op, g_op)
             }
-            _ => (physical_glass, 1.0),
+            _ => (physical_glass, 1.0, 0.0),
         };
         // the New Year's snow on the glass as it is drawn in this frame (seasonal.rs); none while the merged bar has taken the glass
         let glass_r = (rf_win::dock::layout::px(radius(), scale) as f32).min((physical_glass[2].min(physical_glass[3]) * 0.5).max(0.0));
@@ -1861,12 +1881,29 @@ impl Render for MiddleIsland {
                 .rounded(u(radius()))
                 .bg(pal.fallback_fill().hsla())
         });
+        let handle_grip = (handle_grip_alpha > 0.02).then(|| {
+            let dark = pal.mix < 0.5;
+            let mut grip: Hsla = if dark { gpui_kit::rgba(0xFFFFFFB8) } else { gpui_kit::rgba(0x18181BA8) }.into();
+            grip.a *= handle_grip_alpha;
+            let [gx, gy, gw, gh] = physical_glass.map(|v| v / env.scale);
+            let bar_w = (gw * 0.48).clamp(2.0, 4.0);
+            let bar_h = (gh * 0.48).max(16.0);
+            div()
+                .absolute()
+                .left(px(gx + (gw - bar_w) * 0.5))
+                .top(px(gy + (gh - bar_h) * 0.5))
+                .w(px(bar_w))
+                .h(px(bar_h))
+                .rounded_full()
+                .bg(grip)
+        });
         div()
             .size_full()
             .when(edge_anim.is_some_and(|ea| ea < 1.0), |d| d.overflow_hidden())
             .text_size(u(13.))
             .text_color(pal.text().hsla())
             .children(fill)
+            .children(handle_grip)
             .children(snow)
             // the quiet highlight while an app dragged out of the Start panel is over the island (nothing at rest: `drop_hint.rs`)
             .children(super::drop_hint::overlay(cx, pal, if vertical { [u(pic.glass[1]), u(pic.glass[0]), px(glass_h), u(pic.glass[2])] } else { [u(pic.glass[0]), u(pic.glass[1]), u(pic.glass[2]), px(glass_h)] }, u(radius())))
@@ -1919,9 +1956,9 @@ impl Render for MiddleIsland {
                         let (p, margin) = if vertical { (ev.event.position.y, 1) } else { (ev.event.position.x, 0) };
                         me.pointer_moved((f32::from(p) - host::insets_on(mon, Kind::Middle, cx).margins[margin]) / k, strength, false, cx)
                     }))
+                    .opacity(content_opacity)
                     .children(cells),
             )
-            .opacity(content_opacity)
             .into_any_element()
     }
 }
