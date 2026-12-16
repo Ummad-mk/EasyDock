@@ -375,6 +375,8 @@ struct Dock {
     top_anim_gen: u32,
     /// Whether any visible app window is currently maximized on this monitor (Adaptive Top Pill mode).
     top_has_max: bool,
+    /// Last hit-test region given to the right (top-pill) window so split animations deduplicate SetWindowRgn calls.
+    right_region: Option<Vec<hit::Part>>,
     /// Smooth 0.0 (Clock Pill) -> 1.0 (Slim Edge Strip) idle morph state for the Top-Center Pill.
     top_compact: f32,
     top_compact_vel: f32,
@@ -560,8 +562,8 @@ fn split_left_section_width(search: crate::settings::DockSearch) -> f32 {
     super::plan::SIDE_PAD + super::plan::LOGO + search_part + super::plan::SIDE_PAD
 }
 
-const EDGE_STRIP_IDLE_W: f32 = 124.0;
-const EDGE_STRIP_IDLE_H: f32 = 7.0;
+const EDGE_STRIP_IDLE_W: f32 = 136.0;
+const EDGE_STRIP_IDLE_H: f32 = 10.0;
 
 fn split_compact_target(style: crate::settings::TopPillIdleStyle, has_max: bool) -> f32 {
     match style {
@@ -597,8 +599,7 @@ fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, p
     let (middle_glass, middle_pl) = if edge_anim > 0.0 {
         let full_g = layout::edge_panel_rect(mon.rect, side_left, widths.middle, ep.handle_offset_y, unit);
         let full_pl = layout::edge_panel_placement(full_g, mon.rect, side_left, unit, shadow);
-        let cur_g = layout::edge_panel_anim_rect(mon.rect, side_left, widths.middle, ep.handle_width, ep.handle_height, ep.handle_offset_y, edge_anim, unit, scale);
-        (cur_g, layout::Placement { window: full_pl.window, glass: cur_g })
+        (full_g, full_pl)
     } else {
         let g = layout::edge_handle_rect(mon.rect, side_left, ep.handle_width, ep.handle_height, ep.handle_offset_y, scale);
         let pl = layout::top_pill_placement(g, mon.rect, scale, false);
@@ -678,6 +679,10 @@ pub fn edge_panel_collapsed(mon: MonId, cx: &App) -> bool {
     cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.edge_anim <= 0.02))
 }
 
+pub fn edge_panel_closing(mon: MonId, cx: &App) -> bool {
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.edge_open && d.edge_anim > 0.02))
+}
+
 pub fn edge_panel_anim(mon: MonId, cx: &App) -> Option<f32> {
     let h = cx.try_global::<Host>()?;
     if !h.prefs.split_mode() {
@@ -693,27 +698,34 @@ fn apply_split_frame(mon: MonId, target_kind: Kind, cx: &mut App) {
     let Some(dock) = host.dock(mon) else { return };
     let Some(geo) = host.compute_geo(dock) else { return };
     let pl = geo.placement(target_kind);
-    let mut job: Option<(isize, Rc<RefCell<IslandGlass>>, [f32; 4], Vec<hit::Part>)> = None;
+    let mut right_job: Option<(isize, Rc<RefCell<IslandGlass>>, [f32; 4], Option<Vec<hit::Part>>)> = None;
     let mut notify_entity_middle = None;
     let mut notify_entity_right = None;
     if let Some(dock) = host.dock_mut(mon) {
         dock.geo = Some(geo);
         if target_kind == Kind::Middle {
-            dock.region = None;
             notify_entity_middle = dock.middle.clone();
         } else {
             notify_entity_right = dock.right.clone();
-        }
-        if let Some(p) = dock.placed_of(target_kind) {
-            let parts = side_parts(&pl, geo.side_unit, 0, edge);
-            job = Some((p.hwnd, p.glass.clone(), pl.glass_in_window(), parts));
+            if let Some((hwnd, glass)) = dock.placed_of(target_kind).map(|p| (p.hwnd, p.glass.clone())) {
+                let parts = side_parts(&pl, geo.side_unit, 0, edge);
+                let changed = region_differs(dock.right_region.as_deref(), &parts);
+                if changed {
+                    dock.right_region = Some(parts.clone());
+                }
+                right_job = Some((hwnd, glass, pl.glass_in_window(), changed.then_some(parts)));
+            }
         }
     }
-    if target_kind == Kind::Right
-        && let Some((hwnd, glass, shape, parts)) = job
-    {
-        hit::set_region(hwnd, &parts);
-        glass.borrow_mut().set_shape(shape);
+    if let Some((hwnd, glass, shape, maybe_parts)) = right_job {
+        if let Some(parts) = maybe_parts {
+            on_message_loop(cx, move || {
+                hit::set_region(hwnd, &parts);
+                glass.borrow_mut().set_shape(shape);
+            });
+        } else {
+            glass.borrow_mut().set_shape(shape);
+        }
     }
     if let Some(e) = notify_entity_middle {
         e.update(cx, |_, cx| cx.notify());
@@ -723,7 +735,7 @@ fn apply_split_frame(mon: MonId, target_kind: Kind, cx: &mut App) {
     }
 }
 
-const SPLIT_SPRING_MS: f32 = 340.0;
+const SPLIT_SPRING_MS: f32 = 380.0;
 const SPLIT_SETTLE_EPS: f32 = 0.0008;
 
 fn split_spring_state(from: f32, to: f32, vel: f32, started_ms: u64, settle_ms: u32, now_ms: u64) -> (f32, f32, bool) {
@@ -734,14 +746,6 @@ fn split_spring_state(from: f32, to: f32, vel: f32, started_ms: u64, settle_ms: 
     let spring = rf_win::dock::spring::Spring::smooth(SPLIT_SPRING_MS);
     let (err, v) = spring.at(from - to, vel, elapsed as f32);
     ((to + err).clamp(0.0, 1.0), v, false)
-}
-
-pub fn edge_panel_moving(mon: MonId, cx: &App) -> bool {
-    let now = backdrop::now_ms();
-    cx.try_global::<Host>()
-        .filter(|h| h.prefs.split_mode())
-        .and_then(|h| h.dock(mon))
-        .is_some_and(|d| !split_spring_state(d.edge_from, d.edge_to, d.edge_vel, d.edge_started_ms, d.edge_settle_ms, now).2)
 }
 
 fn animate_split_spring(mon: MonId, target_kind: Kind, open: bool, cx: &mut App) {
@@ -805,7 +809,7 @@ fn animate_split_spring(mon: MonId, target_kind: Kind, open: bool, cx: &mut App)
     }
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(Duration::from_millis(6)).await;
+            cx.background_executor().timer(Duration::from_millis(8)).await;
             let keep_going = cx.update(|cx| {
                 let t = backdrop::now_ms();
                 let Some(host) = host_mut(cx) else { return false };
@@ -905,7 +909,7 @@ fn animate_top_compact(mon: MonId, to: f32, cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(Duration::from_millis(6)).await;
+            cx.background_executor().timer(Duration::from_millis(8)).await;
             let keep_going = cx.update(|cx| {
                 let t = backdrop::now_ms();
                 let Some(host) = host_mut(cx) else { return false };
@@ -1317,7 +1321,9 @@ fn rest_parts(pl: &Placement, unit: f32) -> Vec<hit::Part> {
 
 /// [`rest_parts`] for a side island whose glass is lowered by `drop` device px.
 fn side_parts(pl: &Placement, unit: f32, drop: i32, edge: DockEdge) -> Vec<hit::Part> {
-    hit::parts(lowered_on_edge(pl.glass_in_window(), drop, edge), layout::px(radius(), unit) as f32, &[], pl.window.width(), pl.window.height())
+    let shape = lowered_on_edge(pl.glass_in_window(), drop, edge);
+    let r = (layout::px(radius(), unit) as f32).min((shape[2].min(shape[3]) * 0.5).max(0.0));
+    hit::parts(shape, r, &[], pl.window.width(), pl.window.height())
 }
 
 /// A glass rectangle (x, y, w, h) with its top `drop` px lower and its bottom where it was.
@@ -1434,6 +1440,7 @@ pub fn request_layout(cx: &mut App) {
                 jobs.push(Job { hwnd: p.hwnd, window: pl.window, parts: own.then(|| side_parts(&pl, geo.side_unit, drop, edge)) });
             }
             dock.region = None;
+            dock.right_region = None;
         }
     }
     on_message_loop(cx, move || {
@@ -2083,6 +2090,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         top_settle_ms: 0,
         top_anim_gen: 0,
         top_has_max,
+        right_region: None,
         top_compact,
         top_compact_vel: 0.0,
         top_compact_from: top_compact,
@@ -2531,8 +2539,8 @@ fn split_hover_step(cx: &mut App) -> bool {
     }
     let Some((cx_px, cy_px)) = cursor_px() else { return true };
     let active = host.active_dock().id;
-    let edge_busy = super::app_menu::is_open(cx) || super::hover_preview::is_shown(cx);
-    let top_busy = super::panel::is_open(cx) || super::island_menu::is_open(cx);
+    let edge_busy = super::app_menu::is_open(cx) || super::hover_preview::is_shown(cx) || super::island_menu::is_open_on(Kind::Middle, cx);
+    let top_busy = super::panel::is_open(cx) || super::island_menu::is_open_on(Kind::Right, cx) || super::island_menu::is_open_on(Kind::Left, cx);
     let ep = host.prefs.edge_panel;
     let tp = host.prefs.top_pill;
     let open_delay = Duration::from_millis(u64::from(ep.hover_open_ms));
@@ -2554,22 +2562,24 @@ fn split_hover_step(cx: &mut App) -> bool {
         let Some(geo) = geo else { continue };
         let is_active = id == active;
 
-        if tp.idle_style == crate::settings::TopPillIdleStyle::Adaptive
-            && now_ms.saturating_sub(d.top_last_max_check_ms) >= 220
-        {
-            d.top_last_max_check_ms = now_ms;
-            let has_max = rf_win::dock::zoomwatch::maximized_on(mon_handle);
-            if has_max != d.top_has_max {
-                d.top_has_max = has_max;
-                let wanted = split_compact_target(tp.idle_style, has_max);
+        if !d.top_pill_open && d.top_anim <= 0.001 {
+            if tp.idle_style == crate::settings::TopPillIdleStyle::Adaptive
+                && now_ms.saturating_sub(d.top_last_max_check_ms) >= 220
+            {
+                d.top_last_max_check_ms = now_ms;
+                let has_max = rf_win::dock::zoomwatch::maximized_on(mon_handle);
+                if has_max != d.top_has_max {
+                    d.top_has_max = has_max;
+                    let wanted = split_compact_target(tp.idle_style, has_max);
+                    if (d.top_compact_to - wanted).abs() > 0.01 {
+                        compact_vis.push((id, wanted));
+                    }
+                }
+            } else if tp.idle_style != crate::settings::TopPillIdleStyle::Adaptive {
+                let wanted = split_compact_target(tp.idle_style, d.top_has_max);
                 if (d.top_compact_to - wanted).abs() > 0.01 {
                     compact_vis.push((id, wanted));
                 }
-            }
-        } else if tp.idle_style != crate::settings::TopPillIdleStyle::Adaptive {
-            let wanted = split_compact_target(tp.idle_style, d.top_has_max);
-            if (d.top_compact_to - wanted).abs() > 0.01 {
-                compact_vis.push((id, wanted));
             }
         }
 
@@ -3293,6 +3303,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         top_settle_ms: 0,
         top_anim_gen: 0,
         top_has_max: initial_has_max,
+        right_region: None,
         top_compact: initial_compact,
         top_compact_vel: 0.0,
         top_compact_from: initial_compact,
