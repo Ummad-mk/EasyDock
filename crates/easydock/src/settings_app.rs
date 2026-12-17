@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 
 use futures::StreamExt;
 use gpui_kit::assets::IconName as L;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -43,24 +44,35 @@ pub enum Category {
     Appearance,
     EdgePanel,
     TopPill,
+    PowerStats,
     System,
 }
 
 impl Category {
-    const ALL: [Category; 5] = [
+    const ALL: [Category; 6] = [
         Category::Layout,
         Category::Appearance,
         Category::EdgePanel,
         Category::TopPill,
+        Category::PowerStats,
         Category::System,
     ];
+
+    fn group(self) -> &'static str {
+        match self {
+            Category::Layout | Category::Appearance | Category::EdgePanel | Category::TopPill => "DOCK & INTERFACE",
+            Category::PowerStats => "EASYSTATS & POWER",
+            Category::System => "SYSTEM",
+        }
+    }
 
     fn title(self) -> &'static str {
         match self {
             Category::Layout => "Layout & Mode",
             Category::Appearance => "Appearance & Theme",
             Category::EdgePanel => "Apps Edge Panel",
-            Category::TopPill => "Top Pill (Search & Tools)",
+            Category::TopPill => "Top Pill & Search",
+            Category::PowerStats => "EasyStats & Power",
             Category::System => "System & Behavior",
         }
     }
@@ -71,6 +83,7 @@ impl Category {
             Category::Appearance => "Theme, Windows-style Translucent glass opacity, icon size, and magnification.",
             Category::EdgePanel => "Configure apps, hover previews, places, and behavior on the Apps Edge Panel.",
             Category::TopPill => "Configure the Top-Center Dynamic-Island pill, Search bar, and Tools/Tray.",
+            Category::PowerStats => "Control EasyStats Menus, EasyBattery (Lenovo Bypass/Conservation Mode), and EasyAwake.",
             Category::System => "Dock lifecycle, Windows taskbar visibility, multi-monitor, and animations.",
         }
     }
@@ -81,23 +94,62 @@ impl Category {
             Category::Appearance => L::Palette,
             Category::EdgePanel => L::PanelRight,
             Category::TopPill => L::Search,
+            Category::PowerStats => L::Gauge,
             Category::System => L::Settings,
         }
     }
 }
 
+struct SearchHit {
+    category: Category,
+    title: &'static str,
+    desc: &'static str,
+    keywords: &'static str,
+    icon: L,
+}
+
+const SEARCH_INDEX: &[SearchHit] = &[
+    SearchHit { category: Category::Layout, title: "Layout Mode", desc: "Switch between Classic Dock and Edge Panel + Top Pill.", keywords: "layout mode classic split edge panel top pill", icon: L::LayoutGrid },
+    SearchHit { category: Category::Layout, title: "Edge Panel Side & Position", desc: "Place the dock on Left, Right, Top, or Bottom edge.", keywords: "position side left right bottom top edge monitor", icon: L::PanelRight },
+    SearchHit { category: Category::Layout, title: "Auto-Hide & Handle Size", desc: "Configure auto-hide delay and edge handle width/height.", keywords: "autohide auto hide handle width height delay reveal", icon: L::SlidersHorizontal },
+    SearchHit { category: Category::Appearance, title: "Theme & Translucent Glass", desc: "Dark, Light, System theme, Translucent/Acrylic/Solid backdrop, and opacity.", keywords: "theme dark light translucent acrylic solid glass opacity backdrop", icon: L::Palette },
+    SearchHit { category: Category::Appearance, title: "Icon Size & Magnification", desc: "Adjust dock icon size and hover magnification scale.", keywords: "icon size magnify magnification zoom scale hover", icon: L::Sparkles },
+    SearchHit { category: Category::EdgePanel, title: "Running Apps & Hover Previews", desc: "Show running windows, live window previews, and pinned places.", keywords: "apps previews hover window places folders trash downloads", icon: L::AppWindow },
+    SearchHit { category: Category::TopPill, title: "Top Pill Idle Style & Clock", desc: "Configure compact/medium/strip idle pill, clock, and notification dot.", keywords: "top pill island idle strip clock notification dot", icon: L::Clock },
+    SearchHit { category: Category::TopPill, title: "Search Bar & EasyDock Start Menu", desc: "Configure search field/icon mode and EasyDock Start flyout.", keywords: "search bar start menu flyout tray icons", icon: L::Search },
+    SearchHit { category: Category::PowerStats, title: "EasyBattery: Bypass / Conservation Mode (80%)", desc: "Enable or disable Lenovo Conservation / Bypass Charging directly without Lenovo Vantage.", keywords: "battery easybattery bypass conservation lenovo vantage charge limit 80 power", icon: L::ShieldCheck },
+    SearchHit { category: Category::PowerStats, title: "EasyBattery: Rapid Charge", desc: "Toggle Lenovo Rapid Charge mode for faster charging.", keywords: "rapid charge fast charging battery lenovo", icon: L::Zap },
+    SearchHit { category: Category::PowerStats, title: "EasyAwake (Keep Screen Awake)", desc: "Prevent Windows display sleep and screen timeout.", keywords: "awake easyawake keep screen display sleep coffee", icon: L::Coffee },
+    SearchHit { category: Category::PowerStats, title: "Show EasyStats Menus in Idle Pill", desc: "Display the EasyStats Menus performance monitor icon inside the idle Top Pill.", keywords: "easystats sysmon system monitor cpu gpu ram sensors idle pill", icon: L::Gauge },
+    SearchHit { category: Category::System, title: "Launch at Windows Startup", desc: "Automatically start EasyDock when you sign in to Windows.", keywords: "startup autostart boot login windows launch", icon: L::Power },
+    SearchHit { category: Category::System, title: "Windows Taskbar & Animations", desc: "Hide native Windows taskbar, multi-monitor mode, and motion settings.", keywords: "taskbar hide multi monitor animations motion reset defaults", icon: L::Settings },
+];
+
 pub struct SettingsAppView {
     category: Category,
     scroll: ScrollHandle,
+    search_input: Entity<InputState>,
+    search_query: String,
+    _subs: Vec<Subscription>,
     run_at_startup: bool,
 }
 
 impl SettingsAppView {
-    fn new(window: &mut Window, _cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::look::window::apply_app_icon(window);
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings..."));
+        let sub = cx.subscribe_in(&search_input, window, |this: &mut Self, state, ev: &InputEvent, _, cx| {
+            if let InputEvent::Change = ev {
+                this.search_query = state.read(cx).value().to_string();
+                cx.notify();
+            }
+        });
         Self {
             category: Category::Layout,
             scroll: ScrollHandle::new(),
+            search_input,
+            search_query: String::new(),
+            _subs: vec![sub],
             run_at_startup: rf_win::startup::autostart::is_enabled(),
         }
     }
@@ -672,6 +724,59 @@ fn build_category(
                 card(p, L::Rows2, "Two-Row System Tray", Some("Stack tray icons across two compact rows."), sw("sa-tray-2row", p, s.dock_tray_two_rows, |st, v| st.dock_tray_two_rows = v)),
             ]
         }
+        Category::PowerStats => {
+            let cons = rf_win::dock::sysmon::query_conservation();
+            let awake = rf_win::sysstatus::toggles::is_awake();
+            let tp = s.dock_top_pill;
+            let cons_desc = if cons.supported {
+                "Limit battery charging to ~80% (Lenovo Bypass / Conservation Mode) directly without Lenovo Vantage."
+            } else if cons.access_denied {
+                "Lenovo EnergyDrv detected but requires elevated permissions."
+            } else {
+                "Lenovo EnergyDrv driver not detected on this machine."
+            };
+            vec![
+                section(p, "EASYBATTERY — LENOVO CONSERVATION & BYPASS"),
+                card(
+                    p,
+                    L::ShieldCheck,
+                    "Bypass / Conservation Mode (80% Limit)",
+                    Some(cons_desc),
+                    switch("sa-conservation-mode", p, cons.conservation_on, move |_, cx| {
+                        let _ = rf_win::dock::sysmon::set_conservation(!cons.conservation_on);
+                        cx.refresh_windows();
+                    }),
+                ),
+                card(
+                    p,
+                    L::Zap,
+                    "Rapid Charge Mode",
+                    Some("Enable Lenovo Rapid Charge for faster charging when Conservation Mode is off."),
+                    switch("sa-rapid-charge", p, cons.rapid_charge_on, move |_, cx| {
+                        let _ = rf_win::dock::sysmon::set_rapid_charge(!cons.rapid_charge_on);
+                        cx.refresh_windows();
+                    }),
+                ),
+                section(p, "EASYAWAKE & EASYSTATS MENUS"),
+                card(
+                    p,
+                    L::Coffee,
+                    "EasyAwake (Keep Screen Awake)",
+                    Some("Prevent Windows display timeout and system sleep. Also accessible from the expanded Top Pill island."),
+                    switch("sa-easyawake", p, awake, move |_, cx| {
+                        rf_win::sysstatus::toggles::set_awake(!awake);
+                        cx.refresh_windows();
+                    }),
+                ),
+                card(
+                    p,
+                    L::Gauge,
+                    "Show EasyStats Menus in Idle Pill",
+                    Some("Display the EasyStats Menus icon inside the unhovered medium Top Pill."),
+                    sw("sa-idle-sysmon-power", p, tp.show_sysmon_in_idle, |st, v| st.dock_top_pill.show_sysmon_in_idle = v),
+                ),
+            ]
+        }
         Category::System => {
             let mot = s.dock_motion;
             let exp_pos = ((mot.expand_ms.clamp(160, 600) - 160) / 20) as u8;
@@ -807,29 +912,103 @@ impl Render for SettingsAppView {
                 });
             }
         };
+        let query_trimmed = self.search_query.trim().to_lowercase();
+        let searching = !query_trimmed.is_empty();
+        let search_matches: Vec<&SearchHit> = if searching {
+            SEARCH_INDEX
+                .iter()
+                .filter(|h| {
+                    h.title.to_lowercase().contains(&query_trimmed)
+                        || h.desc.to_lowercase().contains(&query_trimmed)
+                        || h.keywords.to_lowercase().contains(&query_trimmed)
+                        || h.category.title().to_lowercase().contains(&query_trimmed)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         let items = build_category(active, &p, &s, run_at_startup, on_startup_toggle, cx);
 
-        let nav = Category::ALL.into_iter().map(|cat| {
-            let selected = cat == active;
-            h_flex()
-                .id(("sa-nav", cat as usize))
-                .w_full()
-                .h(px(36.))
-                .px_3()
-                .gap_3()
-                .items_center()
-                .rounded(theme::RADIUS_SM)
-                .cursor_pointer()
-                .when(selected, |d| d.bg(p.selection).border_1().border_color(p.selection_border))
-                .when(!selected, |d| d.hover(|st| st.bg(p.hover)))
-                .child(Icon::new(cat.icon()).size(px(16.)).text_color(if selected { p.accent } else { p.text_secondary }))
-                .child(div().text_sm().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(cat.title()))
-                .on_click(cx.listener(move |me, _, _, cx| {
-                    me.category = cat;
-                    me.scroll.scroll_to_item(0);
-                    cx.notify();
-                }))
-        });
+        let mut nav_elements: Vec<AnyElement> = Vec::new();
+        let mut last_group: Option<&str> = None;
+        for cat in Category::ALL {
+            let grp = cat.group();
+            if last_group != Some(grp) {
+                last_group = Some(grp);
+                nav_elements.push(
+                    div()
+                        .px_2()
+                        .pt_2()
+                        .pb_0p5()
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text_secondary)
+                        .child(grp)
+                        .into_any_element(),
+                );
+            }
+            let selected = !searching && cat == active;
+            nav_elements.push(
+                h_flex()
+                    .id(("sa-nav", cat as usize))
+                    .w_full()
+                    .h(px(34.))
+                    .px_3()
+                    .gap_2p5()
+                    .items_center()
+                    .rounded(theme::RADIUS_SM)
+                    .cursor_pointer()
+                    .when(selected, |d| d.bg(p.selection).border_1().border_color(p.selection_border))
+                    .when(!selected, |d| d.hover(|st| st.bg(p.hover)))
+                    .child(Icon::new(cat.icon()).size(px(15.5)).text_color(if selected { p.accent } else { p.text_secondary }))
+                    .child(div().text_sm().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(cat.title()))
+                    .on_click(cx.listener(move |me, _, window, cx| {
+                        me.category = cat;
+                        if !me.search_query.is_empty() {
+                            me.search_query.clear();
+                            me.search_input.update(cx, |st, cx| st.set_value("", window, cx));
+                        }
+                        me.scroll.scroll_to_item(0);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+
+        let search_bar = h_flex()
+            .w_full()
+            .h(px(34.))
+            .px_2p5()
+            .mb_2()
+            .gap_2()
+            .items_center()
+            .rounded(theme::RADIUS_SM)
+            .bg(p.content_bg)
+            .border_1()
+            .border_color(p.divider)
+            .child(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary))
+            .child(div().flex_1().min_w_0().child(crate::text_menu::input(&self.search_input).appearance(false)))
+            .when(searching, |d| {
+                d.child(
+                    div()
+                        .id("sa-search-clear")
+                        .w(px(20.))
+                        .h(px(20.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|st| st.bg(p.hover))
+                        .on_click(cx.listener(|me, _, window, cx| {
+                            me.search_query.clear();
+                            me.search_input.update(cx, |st, cx| st.set_value("", window, cx));
+                            cx.notify();
+                        }))
+                        .child(Icon::new(L::X).size(px(12.)).text_color(p.text_secondary)),
+                )
+            });
 
         let logo_small = app_logo_image().map(|im| gpui_kit::img(im).size(px(18.)).rounded(px(4.)).into_any_element());
         let logo_hero = app_logo_image().map(|im| gpui_kit::img(im).size(px(34.)).rounded(px(8.)).into_any_element());
@@ -853,7 +1032,7 @@ impl Render for SettingsAppView {
                     .min_h_0()
                     .child(
                         v_flex()
-                            .w(px(236.))
+                            .w(px(248.))
                             .h_full()
                             .flex_shrink_0()
                             .p_3()
@@ -865,7 +1044,7 @@ impl Render for SettingsAppView {
                                 h_flex()
                                     .px_2()
                                     .pt_1()
-                                    .pb_3()
+                                    .pb_2()
                                     .gap_3()
                                     .items_center()
                                     .children(logo_hero)
@@ -876,7 +1055,8 @@ impl Render for SettingsAppView {
                                             .child(div().text_xs().text_color(p.text_secondary).child(format!("v{}", env!("CARGO_PKG_VERSION")))),
                                     ),
                             )
-                            .children(nav)
+                            .child(search_bar)
+                            .children(nav_elements)
                             .child(div().flex_1())
                             .child(
                                 div().pt_2().border_t_1().border_color(p.divider).child(
@@ -915,14 +1095,85 @@ impl Render for SettingsAppView {
                                 v_flex()
                                     .max_w(px(740.))
                                     .gap_3()
-                                    .child(
-                                        v_flex()
-                                            .pb_2()
-                                            .gap_1()
-                                            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(active.title()))
-                                            .child(div().text_sm().text_color(p.text_secondary).child(active.subtitle())),
-                                    )
-                                    .children(items),
+                                    .when(searching, |d| {
+                                        d.child(
+                                            v_flex()
+                                                .pb_2()
+                                                .gap_1()
+                                                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(format!("Search results for \"{}\"", self.search_query.trim())))
+                                                .child(div().text_sm().text_color(p.text_secondary).child(format!("{} matching setting(s) — click any item to jump straight there.", search_matches.len()))),
+                                        )
+                                        .when(search_matches.is_empty(), |d| {
+                                            d.child(
+                                                div()
+                                                    .p_5()
+                                                    .rounded(px(8.))
+                                                    .bg(p.content_bg)
+                                                    .border_1()
+                                                    .border_color(p.divider)
+                                                    .text_sm()
+                                                    .text_color(p.text_secondary)
+                                                    .child("No matching settings found. Try searching for \"bypass\", \"battery\", \"awake\", \"translucent\", \"clock\", or \"startup\"."),
+                                            )
+                                        })
+                                        .children(search_matches.into_iter().enumerate().map(|(i, hit)| {
+                                            let target_cat = hit.category;
+                                            h_flex()
+                                                .id(("sa-search-hit", i))
+                                                .w_full()
+                                                .p_3p5()
+                                                .gap_3()
+                                                .items_center()
+                                                .justify_between()
+                                                .rounded(px(8.))
+                                                .bg(p.content_bg)
+                                                .border_1()
+                                                .border_color(p.divider)
+                                                .hover(|st| st.bg(p.hover))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |me, _, window, cx| {
+                                                    me.category = target_cat;
+                                                    me.search_query.clear();
+                                                    me.search_input.update(cx, |st, cx| st.set_value("", window, cx));
+                                                    me.scroll.scroll_to_item(0);
+                                                    cx.notify();
+                                                }))
+                                                .child(
+                                                    h_flex()
+                                                        .flex_1()
+                                                        .gap_3()
+                                                        .items_center()
+                                                        .child(Icon::new(hit.icon).size(px(16.)).text_color(p.accent))
+                                                        .child(
+                                                            v_flex()
+                                                                .gap_0p5()
+                                                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(hit.title))
+                                                                .child(div().text_xs().text_color(p.text_secondary).child(hit.desc)),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .px_2()
+                                                        .py_1()
+                                                        .rounded(theme::RADIUS_SM)
+                                                        .bg(p.hover)
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(p.text_secondary)
+                                                        .child(hit.category.title()),
+                                                )
+                                        }))
+                                    })
+                                    .when(!searching, |d| {
+                                        d.child(
+                                            v_flex()
+                                                .pb_2()
+                                                .gap_1()
+                                                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(active.title()))
+                                                .child(div().text_sm().text_color(p.text_secondary).child(active.subtitle())),
+                                        )
+                                        .children(items)
+                                    }),
                             ),
                     ),
             )
