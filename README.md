@@ -37,12 +37,12 @@ The default Windows taskbar stays locked across the bottom of every screen, eats
 
 | Everyday Windows Friction | How EasyShell Makes It Effortless |
 | --- | --- |
-| **Static bottom bar steals vertical screen space** | **Edge Panel + Top Pill / EasyBar mode** hides chrome into a customizable **Edge Handle** (1–24 px, visible or invisible) on the Left/Right border, paired with either an **Adaptive Top-Center Capsule** or a sharp, edge-to-edge **EasyBar** that cleanly reserves top screen space (`ABE_TOP`). |
-| **Hunting through scattered Start, Search, Tray & Quick Settings** | Use **EasyBar** or hover the **Unified Top-Center Dynamic Island** to reveal **Start**, **Search**, expandable **System Tray (`^`)**, **EasyAwake**, **EasyStats Menus**, **EasyBattery**, **Security**, **Wi-Fi**, **Volume**, **Battery %**, **Clock**, and **Notifications**. |
+| **Static bottom bar steals vertical screen space** | Choose between **Edge Panel + Adaptive Top Pill** (a whisper-thin **Edge Handle** + compact live-clock capsule) or **EasyBar** — a sharp, edge-to-edge macOS-style top menu bar that cleanly reserves the top work area so maximized apps and desktop icons never overlap it. |
+| **Hunting through scattered Start, Search, Tray & Quick Settings** | Access **Start**, **Search**, **EasyAwake**, **EasyStats Menus (CPU, Memory, Sensors, Battery)**, expandable **System Tray (`^`)**, **Security**, **Wi-Fi**, **Volume**, **Battery %**, **Single-Line Clock**, and **Notifications** from one unified bar or capsule. |
 | **Clunky window switching & zero per-app feedback** | Hover any running app in the **Edge Panel** for crisp live window thumbnails, drag icons cleanly to reorder pins, or scroll the mouse wheel directly over **Volume** or an app icon to adjust audio levels on the fly. |
-| **Unreadable glass over dark vs. bright apps** | **Adaptive Backdrop Tone** samples real-time luminance behind every island via Desktop Duplication shaders and smoothly shifts light/dark foreground contrast automatically, while **EasyBar** supports its own independent theme (solid by default for zero overhead). |
-| **Native taskbar fighting alongside overlays** | EasyShell's out-of-process `easydock-shellguard.exe` suppresses the native Windows taskbar cleanly while running and restores every monitor's taskbar, work area, and auto-hide state when you exit — plus a one-click **Restore Windows Taskbar** button in Hub. |
-| **Config files and app restarts to tweak look & feel** | Launch **EasyShell Hub (`EasyShellHub.exe`)** with a live **Quick Control Strip**, instant search, **Help & Guide** tab, and real-time switching between **Liquid Glass**, **Translucent**, **Acrylic**, and **Solid** with zero restarts. |
+| **No native battery limit or performance menus** | Built-in **EasyStats Menus** and **EasyBattery** deliver iStat Menus-style CPU/GPU/Memory/Sensors monitoring, direct Lenovo **Bypass / Conservation Mode (80% cap)** without Vantage, **Top Up** force charging, real-sensor **40°C Heat Guard**, and **°C / °F** unit switching. |
+| **Native taskbar fighting alongside overlays** | EasyShell's out-of-process `easydock-shellguard.exe` suppresses the native Windows taskbar cleanly while running and restores every monitor's taskbar, auto-hide state, and exact work area automatically on exit or crash (plus a one-click **Restore Windows Taskbar** button in Hub). |
+| **Config files and app restarts to tweak look & feel** | Launch the redesigned **EasyShell Hub (`EasyShellHub.exe`)** with its 4-pill **Quick Control Strip**, live search, independent **EasyBar Theme**, and built-in **Help & Guide** tab — all applied live with zero restarts. |
 
 ---
 
@@ -69,7 +69,15 @@ See **EasyShell** in motion — powered by velocity-preserving critically damped
 
 ## Visual Tour
 
-### 1. Unified Top-Center Dynamic-Island Pill
+### 1. EasyBar (Edge-to-Edge macOS-Style Top Bar)
+Enable **EasyBar** in **EasyShell Hub → Top Pill & EasyBar** to replace the Top Pill with a sharp, flat, edge-to-edge top menu bar that reserves screen work area so maximized apps and desktop icons sit cleanly underneath.
+
+<div align="center">
+  <img src="assests/screenshots/Screenshot%202026-12-18%20002519.png" alt="EasyBar edge-to-edge macOS-style top menu bar with dedicated CPU, Memory, Sensors, Battery, EasyAwake, Tray, and single-line Clock" width="100%" /><br /><br />
+  <sub>Sharp edge-to-edge <strong>EasyBar</strong> featuring <strong>EasyShell</strong> Start &amp; Search on the left, dedicated <strong>EasyAwake</strong>, <strong>CPU</strong>, <strong>Memory</strong>, <strong>Sensors</strong>, <strong>Battery</strong>, and <strong>System Tray (<code>^</code>)</strong> icons, quick status indicators, single-line date &amp; time, Notifications badge, and an independent theme (solid by default for zero overhead, with Translucent/Acrylic optional).</sub>
+</div>
+
+### 2. Unified Top-Center Dynamic-Island Pill
 Compact and distraction-free at rest with a crisp **double-line capsule bevel** and live clock — expanding smoothly on hover to surface every system tool.
 
 <table>
@@ -87,7 +95,7 @@ Compact and distraction-free at rest with a crisp **double-line capsule bevel** 
   </tr>
 </table>
 
-### 2. Apps Edge Panel & Integrated Liquid Glass Flyouts
+### 3. Apps Edge Panel & Integrated Liquid Glass Flyouts
 Every system flyout anchors right below the Top Pill or beside the Edge Panel with matching refractive **Liquid Glass**, **Translucent**, or frosted **Acrylic** shaders.
 
 <table>
@@ -122,7 +130,7 @@ Every system flyout anchors right below the Top Pill or beside the Edge Panel wi
   </tr>
 </table>
 
-### 3. EasyStats Menus, EasyBattery & EasyAwake
+### 4. EasyStats Menus, EasyBattery & EasyAwake
 Built-in native Win32 telemetry (zero external crates, zero admin required) with **iStat Menus**-style CPU/Memory/Sensors views, **AlDente**-style **EasyBattery** (direct Lenovo `\\.\EnergyDrv` Bypass/Conservation Mode, Top Up force charging, 40°C Heat Guard, and curved Sankey power-flow ribbons), and one-click **EasyAwake**.
 
 <table>
@@ -155,21 +163,21 @@ Built-in native Win32 telemetry (zero external crates, zero admin required) with
       <sub>One-click <strong>Top Up</strong> disables Bypass and forces charging to 100% (overriding 40°C Heat Guard) with live wattage readout.</sub>
     </td>
     <td width="33%" align="center" valign="top">
-      <strong>EasyBattery — Curved Sankey Power Flow</strong><br /><br />
-      <img src="assests/screenshots/Screenshot%202026-12-17%20223355.png" alt="EasyBattery expanded Sankey power flow" /><br /><br />
-      <sub>Click the Laptop tile (<code>3</code> badge) to expand curved glass Sankey ribbons splitting power across CPU, Display/GPU, and Other.</sub>
+      <strong>EasyBattery — Curved Sankey Power Flow (Live Discharging)</strong><br /><br />
+      <img src="assests/screenshots/Pasted%20image%202026-12-18%20002213.png" alt="EasyBattery Liquid Glass view with live 7.2 W discharging Sankey power flow split across CPU, Display/GPU, and Other" /><br /><br />
+      <sub>Live curved glass Sankey ribbons splitting active draw (<code>7.2 W</code>) across <strong>CPU</strong>, <strong>Display/GPU</strong>, and <strong>Other</strong> — click any capsule on the left or right to jump straight to <strong>Details</strong>, <strong>CPU</strong>, <strong>Sensors</strong>, or <strong>Memory</strong>.</sub>
     </td>
   </tr>
   <tr>
     <td width="33%" align="center" valign="top">
-      <strong>EasyBattery — Live Discharge Sankey Flow (Liquid Glass)</strong><br /><br />
-      <img src="assests/screenshots/Pasted%20image%202026-12-18%20002213.png" alt="EasyBattery Liquid Glass live discharging Sankey power flow showing 7.2 W split across CPU, Display/GPU, and Other" /><br /><br />
-      <sub>Live battery discharge (<code>7.2 W</code>) with real-time curved Sankey ribbons splitting draw across <strong>CPU</strong> (<code>1.5 W</code>), <strong>Display/GPU</strong> (<code>1.00 W</code>), and <strong>Other</strong> (<code>4.6 W</code>), interactive right-side quick-jump tiles, and <em>Using Significant Energy</em> apps.</sub>
+      <strong>EasyBattery — Compact Sankey View</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-17%20223355.png" alt="EasyBattery expanded Sankey power flow compact view" /><br /><br />
+      <sub>Click the Laptop tile (<code>3</code> badge) at any time to expand or collapse the live power-flow breakdown.</sub>
     </td>
     <td width="33%" align="center" valign="top">
-      <strong>EasyBattery — Details Drawer &amp; EasyAwake Controls</strong><br /><br />
+      <strong>EasyBattery — Details Drawer &amp; Controls</strong><br /><br />
       <img src="assests/screenshots/Screenshot%202026-12-17%20223438.png" alt="EasyBattery details drawer with Health, Cycles, Capacity, Heat Guard, and EasyAwake" /><br /><br />
-      <sub>Click the Battery capsule or top-right Grid icon to inspect Battery Health ring, Cycle Count, Capacity (Wh), Voltage (V), real-sensor 40°C Heat Guard, and EasyAwake switch.</sub>
+      <sub>Click the Battery capsule or top-right Grid icon to inspect Battery Health ring, Cycle Count, Capacity (Wh), Voltage (V), Heat Guard 40°C switch, and EasyAwake switch.</sub>
     </td>
     <td width="33%" align="center" valign="middle">
       <strong>EasyAwake (Keep Screen Awake)</strong><br /><br />
@@ -183,18 +191,18 @@ Built-in native Win32 telemetry (zero external crates, zero admin required) with
 
 ## Core Capabilities
 
-- **Modular Native Executables — `EasyShell.exe`, `EasyShellHub.exe` & `easydock-shellguard.exe`**
-  - **`EasyShell.exe`**: Ultra-low-overhead overlay host rendering the Edge Panel, Classic Dock, Dynamic-Island Top Pill, edge-to-edge **EasyBar**, **EasyStats Menus**, **EasyBattery**, live thumbnails, and custom flyouts.
-  - **`EasyShellHub.exe`**: Redesigned companion control hub with a top **Quick Control Strip**, instant search, **Help & Guide** tab, live `settings.toml` synchronization, **Launch / Restart EasyShell**, and **Restore Windows Taskbar** recovery.
-  - **`easydock-shellguard.exe`**: Out-of-process taskbar & work-area guard (`--restore-taskbar` emergency CLI supported).
+- **Modular Executables — `EasyShell.exe`, `EasyShellHub.exe` & `easydock-shellguard.exe`**
+  - **`EasyShell.exe`**: Ultra-low-overhead overlay host rendering the Edge Panel, Classic Dock, Dynamic-Island Top Pill, EasyBar, EasyStats Menus, EasyBattery, live thumbnails, and custom flyouts.
+  - **`EasyShellHub.exe`**: Redesigned companion control hub with a 4-pill **Quick Control Strip**, live search, independent **EasyBar Theme**, **°C / °F** temperature toggle, **Restore Windows Taskbar** safety button, and a built-in **Help & Guide** tab.
+  - **`easydock-shellguard.exe`**: Out-of-process taskbar & work-area guard that guarantees Windows taskbar recovery on exit or crash (and supports `--restore-taskbar` emergency recovery).
 
-- **Real-Time Materials & Independent EasyBar Theming**
-  - Switch **Dock, Edge Panel, Top Pill, Flyouts, and EasyShell Hub** between **Liquid Glass**, **Translucent**, **Acrylic**, and **Solid** with customizable surface opacity (`15%–85%`), corner roundness (`0–32 px`), and light/dark/OLED themes — plus an independent **EasyBar Theme** selector and **°C / °F** temperature unit toggle.
+- **Real-Time Materials & One-Tap Surface Switching**
+  - Switch **Dock, Edge Panel, Top Pill, Flyouts, EasyBar, and EasyShell Hub** between **Liquid Glass**, **Translucent**, **Acrylic**, and **Solid / Black (OLED)** with customizable opacity (`15%–85%`), corner roundness (`0–32 px`), and seasonal snow toggle.
 
 - **Power-User Interactions & Shortcuts**
-  - **Edge Handle Customization**: Dock on Left or Right edge; tune handle width (`1–24 px`, default `4 px`, visible or invisible), height (`60–900 px`), vertical placement (`10%–90%`), and hover delays.
+  - **Edge Handle Customization**: Dock on Left or Right edge; tune handle width (`1–24 px`, default `4 px`), height (`60–900 px`), visibility (visible or invisible hover trigger), vertical placement (`10%–90%`), and hover delays.
   - **Mouse-Wheel Audio**: Scroll directly over the Volume button for system volume, or over any app icon to tune that app's individual mixer volume.
-  - **Quick Menus**: Right-click anywhere on the Top Pill / EasyBar, Edge Handle, or Start logo (`Win+X` replacement) for instant **EasyShell Hub** and shell controls; `Shift + Right-click` opens the full island context menu.
+  - **Quick Menus**: Right-click anywhere on EasyBar, the Top Pill, Edge Handle, or Start logo (`Win+X` replacement) for instant **EasyShell Hub** and shell controls; `Shift + Right-click` opens the full island context menu.
   - **Keyboard Launchers**: Press `Win + 1..9` to launch, focus, or minimize dock apps directly; launch the Hub anytime via `EasyShell.exe --hub` or `EasyShell.exe --settings`.
 
 ---
@@ -202,8 +210,8 @@ Built-in native Win32 telemetry (zero external crates, zero admin required) with
 ## Quick Start (Pre-Built Release)
 
 1. Download **`EasyShell-v2.6.0-win-x64.zip`** (or `EasyShell.exe`, `EasyShellHub.exe`, and `easydock-shellguard.exe`) from the [**GitHub Releases**](https://github.com/Ummad-mk/EasyDock/releases/latest) page.
-2. Keep **`EasyShell.exe`**, **`EasyShellHub.exe`**, and **`easydock-shellguard.exe`** in the same folder.
-3. Run **`EasyShell.exe`** to launch EasyShell (or open **`EasyShellHub.exe`** first to customize your layout, EasyBar theme, Edge Handle sizing, and Windows Startup autostart).
+2. Keep all three executables in the same folder.
+3. Run **`EasyShell.exe`** to launch EasyShell (or open **`EasyShellHub.exe`** first to customize EasyBar, layout, theme, and startup preferences).
 
 ---
 
