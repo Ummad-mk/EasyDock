@@ -296,7 +296,7 @@ fn build_category(
         Category::Layout => {
             let ep = s.dock_edge_panel;
             let hw = (ep.handle_width.round().clamp(4.0, 24.0) - 4.0) as u8;
-            let hh = (((ep.handle_height.round().clamp(60.0, 360.0) - 60.0) / 10.0).round()) as u8;
+            let hh = (((ep.handle_height.round().clamp(60.0, 900.0) - 60.0) / 20.0).round()) as u8;
             let hy = (((ep.handle_offset_y.round().clamp(10.0, 90.0) - 10.0) / 5.0).round()) as u8;
             let h_open = (ep.hover_open_ms.min(300) / 20) as u8;
             let h_close = ((ep.hover_close_ms.clamp(100, 800) - 100) / 50) as u8;
@@ -365,13 +365,13 @@ fn build_category(
                     11,
                     L::SlidersHorizontal,
                     "Edge Handle Height",
-                    "Vertical span of the collapsed edge trigger strip (60 to 360 logical px).",
+                    "Vertical span of the collapsed edge trigger strip (60 to 900 logical px).",
                     format!("{} px", ep.handle_height.round() as u32),
                     hh,
-                    30,
+                    42,
                     5,
-                    Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_height.round().clamp(60.0, 360.0) - 60.0) / 10.0).round() as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_height = f32::from(pos) * 10.0 + 60.0)),
+                    Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_height.round().clamp(60.0, 900.0) - 60.0) / 20.0).round() as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_height = f32::from(pos) * 20.0 + 60.0)),
                     cx,
                 ),
                 live_slider_row(

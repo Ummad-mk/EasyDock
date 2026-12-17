@@ -1405,7 +1405,7 @@ impl Render for MiddleIsland {
             }
             let ep = cx.global::<Settings>().dock_edge_panel;
             let max_gw = ep.handle_width.clamp(4.0, 32.0);
-            let max_gh = ep.handle_height.clamp(40.0, 480.0);
+            let max_gh = ep.handle_height.clamp(40.0, 960.0);
             let size = window.viewport_size();
             let (pw, ph) = (f32::from(size.width), f32::from(size.height));
             let [mut ml, mut mt, gw, gh] = host::glass_box_logical_on(mon, Kind::Middle, cx).unwrap_or_else(|| {
@@ -1645,7 +1645,7 @@ impl Render for MiddleIsland {
                 let s_t = ea.clamp(0.0, 1.0);
                 let ep = cx.global::<Settings>().dock_edge_panel;
                 let min_w = (ep.handle_width.clamp(4.0, 32.0) * env.scale).min(physical_glass[2]);
-                let min_h = (ep.handle_height.clamp(40.0, 480.0) * env.scale).min(physical_glass[3]);
+                let min_h = (ep.handle_height.clamp(40.0, 960.0) * env.scale).min(physical_glass[3]);
                 let gw = min_w + (physical_glass[2] - min_w) * s_t;
                 let gh = min_h + (physical_glass[3] - min_h) * s_t;
                 let gx = if left_edge { physical_glass[0] } else { physical_glass[0] + physical_glass[2] - gw };
