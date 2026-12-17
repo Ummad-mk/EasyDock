@@ -1268,7 +1268,7 @@ impl Render for RightIsland {
         });
         let row_opacity = top_pill.map_or(1.0, |(open, a)| super::split_motion::top_pill_content_opacity(a, open));
 
-        let menu_bar = host::menu_bar_mode(cx);
+        let menu_bar = super::host::menu_bar_mode(cx);
         let sysmon_btn = top_pill.is_some().then(|| {
             let fg = pal.text().hsla();
             div()
@@ -1361,7 +1361,7 @@ impl Render for RightIsland {
                         .hover(move |s| s.bg(hover))
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
-                            super::actions::open_start(mon, cx);
+                            super::left::press_start(mon, cx);
                         })
                         .child(Icon::new(L::LayoutGrid).size(px(14.0)).text_color(fg)),
                 )
@@ -1397,7 +1397,7 @@ impl Render for RightIsland {
                         .hover(move |s| s.bg(hover))
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
-                            super::actions::open_start(mon, cx);
+                            super::left::press_start(mon, cx);
                         })
                         .child(Icon::new(L::Search).size(px(13.0)).text_color(Hsla { a: 0.80, ..fg }))
                         .child(div().text_size(px(11.5)).text_color(Hsla { a: 0.80, ..fg }).child("Search")),

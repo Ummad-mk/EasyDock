@@ -104,9 +104,11 @@ pub(crate) fn dock_target_exe(current: &std::path::Path) -> std::path::PathBuf {
         .and_then(|s| s.to_str())
         .is_some_and(|s| s.eq_ignore_ascii_case("easydockhub") || s.eq_ignore_ascii_case("cool-dock-settings"));
     if is_hub {
-        let sibling = current.with_file_name("EasyDock.exe");
-        if sibling.is_file() {
-            return sibling;
+        for candidate in ["EasyShell.exe", "EasyDock.exe"] {
+            let sibling = current.with_file_name(candidate);
+            if sibling.is_file() {
+                return sibling;
+            }
         }
     }
     current.to_path_buf()

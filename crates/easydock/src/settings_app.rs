@@ -26,7 +26,7 @@ pub const SETTINGS_APP: &str = "easydock-hub";
 fn app_logo_image() -> Option<std::sync::Arc<gpui::RenderImage>> {
     static LOGO: std::sync::OnceLock<Option<std::sync::Arc<gpui::RenderImage>>> = std::sync::OnceLock::new();
     LOGO.get_or_init(|| {
-        let bytes = include_bytes!("../../../assests/EasyDock.png");
+        let bytes = include_bytes!("../../../assests/EasyShell_logo.png");
         let dyn_img = image::load_from_memory(bytes).ok()?;
         let resized = dyn_img.resize_exact(128, 128, image::imageops::FilterType::Lanczos3);
         let mut rgba = resized.into_rgba8();
@@ -46,23 +46,25 @@ pub enum Category {
     TopPill,
     PowerStats,
     System,
+    Help,
 }
 
 impl Category {
-    const ALL: [Category; 6] = [
+    const ALL: [Category; 7] = [
         Category::Layout,
         Category::Appearance,
         Category::EdgePanel,
         Category::TopPill,
         Category::PowerStats,
         Category::System,
+        Category::Help,
     ];
 
     fn group(self) -> &'static str {
         match self {
-            Category::Layout | Category::Appearance | Category::EdgePanel | Category::TopPill => "DOCK & INTERFACE",
+            Category::Layout | Category::Appearance | Category::EdgePanel | Category::TopPill => "SHELL & INTERFACE",
             Category::PowerStats => "EASYSTATS & POWER",
-            Category::System => "SYSTEM",
+            Category::System | Category::Help => "SYSTEM & HELP",
         }
     }
 
@@ -71,20 +73,22 @@ impl Category {
             Category::Layout => "Layout & Mode",
             Category::Appearance => "Appearance & Theme",
             Category::EdgePanel => "Apps Edge Panel",
-            Category::TopPill => "Top Pill & Search",
+            Category::TopPill => "Top Pill & Menu Bar",
             Category::PowerStats => "EasyStats & Power",
             Category::System => "System & Behavior",
+            Category::Help => "Help & Guide",
         }
     }
 
     fn subtitle(self) -> &'static str {
         match self {
-            Category::Layout => "Choose Classic or Edge Panel + Top Pill, side edge, and handle dimensions.",
-            Category::Appearance => "Theme, Windows-style Translucent glass opacity, icon size, and magnification.",
+            Category::Layout => "Choose Classic Dock, Edge Panel + Top Pill, or macOS Menu Bar, and tune edge handle size.",
+            Category::Appearance => "Theme, Translucent glass opacity, Seasonal Snow theme, icon size, and magnification.",
             Category::EdgePanel => "Configure apps, hover previews, places, and behavior on the Apps Edge Panel.",
-            Category::TopPill => "Configure the Top-Center Dynamic-Island pill, Search bar, and Tools/Tray.",
+            Category::TopPill => "Switch between the floating Top Pill and full-width macOS Menu Bar, plus Search & Tray.",
             Category::PowerStats => "Control EasyStats Menus, EasyBattery (Lenovo Bypass/Conservation Mode), and EasyAwake.",
-            Category::System => "Dock lifecycle, Windows taskbar visibility, multi-monitor, and animations.",
+            Category::System => "EasyShell lifecycle, Windows Startup auto-launch, taskbar visibility, and animations.",
+            Category::Help => "Complete guide to every feature in EasyShell, EasyStats Menus, EasyBattery, and EasyAwake.",
         }
     }
 
@@ -96,6 +100,7 @@ impl Category {
             Category::TopPill => L::Search,
             Category::PowerStats => L::Gauge,
             Category::System => L::Settings,
+            Category::Help => L::Info,
         }
     }
 }
@@ -110,19 +115,22 @@ struct SearchHit {
 
 const SEARCH_INDEX: &[SearchHit] = &[
     SearchHit { category: Category::Layout, title: "Layout Mode", desc: "Switch between Classic Dock and Edge Panel + Top Pill.", keywords: "layout mode classic split edge panel top pill", icon: L::LayoutGrid },
-    SearchHit { category: Category::Layout, title: "Edge Panel Side & Position", desc: "Place the dock on Left, Right, Top, or Bottom edge.", keywords: "position side left right bottom top edge monitor", icon: L::PanelRight },
-    SearchHit { category: Category::Layout, title: "Auto-Hide & Handle Size", desc: "Configure auto-hide delay and edge handle width/height.", keywords: "autohide auto hide handle width height delay reveal", icon: L::SlidersHorizontal },
+    SearchHit { category: Category::Layout, title: "Edge Panel Handle Visibility & Width (1-24 px)", desc: "Make the collapsed Edge Panel handle invisible or shrink it down to 1 px (default 4 px).", keywords: "invisible hide handle width 1px 4px edge panel strip trigger", icon: L::PanelRight },
+    SearchHit { category: Category::Layout, title: "Edge Panel Side & Position", desc: "Place the dock on Left, Right, Top, or Bottom edge.", keywords: "position side left right bottom top edge monitor", icon: L::SlidersHorizontal },
     SearchHit { category: Category::Appearance, title: "Theme & Translucent Glass", desc: "Dark, Light, System theme, Translucent/Acrylic/Solid backdrop, and opacity.", keywords: "theme dark light translucent acrylic solid glass opacity backdrop", icon: L::Palette },
-    SearchHit { category: Category::Appearance, title: "Icon Size & Magnification", desc: "Adjust dock icon size and hover magnification scale.", keywords: "icon size magnify magnification zoom scale hover", icon: L::Sparkles },
+    SearchHit { category: Category::Appearance, title: "Seasonal Snow Theme", desc: "Enable or disable the seasonal snow cap decorations on dock islands.", keywords: "snow seasonal winter theme decorations cap frost", icon: L::CloudSnow },
+    SearchHit { category: Category::Appearance, title: "Icon Size & Magnification", desc: "Adjust dock icon size and hover magnification scale.", keywords: "icon size magnify magnification zoom scale hover", icon: L::SlidersHorizontal },
     SearchHit { category: Category::EdgePanel, title: "Running Apps & Hover Previews", desc: "Show running windows, live window previews, and pinned places.", keywords: "apps previews hover window places folders trash downloads", icon: L::AppWindow },
+    SearchHit { category: Category::TopPill, title: "macOS Menu Bar Mode", desc: "Replace the floating Top Pill with a full-width macOS Menu Bar that reserves screen space.", keywords: "macos menu bar top bar appbar reserve space separate icons", icon: L::Monitor },
     SearchHit { category: Category::TopPill, title: "Top Pill Idle Style & Clock", desc: "Configure compact/medium/strip idle pill, clock, and notification dot.", keywords: "top pill island idle strip clock notification dot", icon: L::Clock },
-    SearchHit { category: Category::TopPill, title: "Search Bar & EasyDock Start Menu", desc: "Configure search field/icon mode and EasyDock Start flyout.", keywords: "search bar start menu flyout tray icons", icon: L::Search },
-    SearchHit { category: Category::PowerStats, title: "EasyBattery: Bypass / Conservation Mode (80%)", desc: "Enable or disable Lenovo Conservation / Bypass Charging directly without Lenovo Vantage.", keywords: "battery easybattery bypass conservation lenovo vantage charge limit 80 power", icon: L::ShieldCheck },
-    SearchHit { category: Category::PowerStats, title: "EasyBattery: Rapid Charge", desc: "Toggle Lenovo Rapid Charge mode for faster charging.", keywords: "rapid charge fast charging battery lenovo", icon: L::Zap },
+    SearchHit { category: Category::TopPill, title: "Search Bar & EasyShell Start Menu", desc: "Configure search field/icon mode and EasyShell Start flyout.", keywords: "search bar start menu flyout tray icons", icon: L::Search },
+    SearchHit { category: Category::PowerStats, title: "EasyBattery: Bypass / Conservation Mode (80%)", desc: "Enable or disable Lenovo Conservation / Bypass Charging directly without Lenovo Vantage.", keywords: "battery easybattery bypass conservation lenovo vantage charge limit 80 power heat protection 40", icon: L::ShieldCheck },
+    SearchHit { category: Category::PowerStats, title: "EasyBattery: Rapid Charge & Top Up", desc: "Toggle Lenovo Rapid Charge mode or force-charge to 100%.", keywords: "rapid charge top up force charging battery lenovo", icon: L::Zap },
     SearchHit { category: Category::PowerStats, title: "EasyAwake (Keep Screen Awake)", desc: "Prevent Windows display sleep and screen timeout.", keywords: "awake easyawake keep screen display sleep coffee", icon: L::Coffee },
     SearchHit { category: Category::PowerStats, title: "Show EasyStats Menus in Idle Pill", desc: "Display the EasyStats Menus performance monitor icon inside the idle Top Pill.", keywords: "easystats sysmon system monitor cpu gpu ram sensors idle pill", icon: L::Gauge },
-    SearchHit { category: Category::System, title: "Launch at Windows Startup", desc: "Automatically start EasyDock when you sign in to Windows.", keywords: "startup autostart boot login windows launch", icon: L::Power },
+    SearchHit { category: Category::System, title: "Start EasyShell at Windows Startup", desc: "Automatically launch EasyShell when you sign in to Windows.", keywords: "startup autostart boot login windows launch", icon: L::Power },
     SearchHit { category: Category::System, title: "Windows Taskbar & Animations", desc: "Hide native Windows taskbar, multi-monitor mode, and motion settings.", keywords: "taskbar hide multi monitor animations motion reset defaults", icon: L::Settings },
+    SearchHit { category: Category::Help, title: "Help & Complete Feature Guide", desc: "Detailed guide covering EasyShell, macOS Menu Bar, EasyStats Menus, EasyBattery, and EasyAwake.", keywords: "help guide manual documentation tutorial how to faq", icon: L::Info },
 ];
 
 pub struct SettingsAppView {
@@ -164,7 +172,7 @@ pub fn open_window(cx: &mut App) {
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("EasyDock Hub".into()),
+            title: Some("EasyShell Hub".into()),
             appears_transparent: true,
             ..Default::default()
         }),
@@ -324,9 +332,9 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
     }));
     card(
         p,
-        L::Sparkles,
-        "Dock & Pill Material",
-        Some("Switch the Edge Panel, Top-Center Pill, and flyouts without changing EasyDock Hub's own theme."),
+        L::Palette,
+        "Shell & Pill Material",
+        Some("Switch the Edge Panel, Top-Center Pill, and flyouts without changing EasyShell Hub's own theme."),
         row.into_any_element(),
     )
 }
@@ -342,7 +350,7 @@ fn build_category(
     match cat {
         Category::Layout => {
             let ep = s.dock_edge_panel;
-            let hw = (ep.handle_width.round().clamp(4.0, 24.0) - 4.0) as u8;
+            let hw = (ep.handle_width.round().clamp(1.0, 24.0) - 1.0) as u8;
             let hh = (((ep.handle_height.round().clamp(60.0, 900.0) - 60.0) / 20.0).round()) as u8;
             let hy = (((ep.handle_offset_y.round().clamp(10.0, 90.0) - 10.0) / 5.0).round()) as u8;
             let h_open = (ep.hover_open_ms.min(300) / 20) as u8;
@@ -393,18 +401,25 @@ fn build_category(
                         |st, v| st.dock_edge_panel.side = v,
                     ),
                 ),
+                card(
+                    p,
+                    L::EyeOff,
+                    "Show Edge Panel Handle",
+                    Some("Visible by default. Turn off to make the collapsed Edge Panel trigger strip completely invisible while still opening on hover."),
+                    sw("sa-edge-handle-visible", p, ep.handle_visible, |st, v| st.dock_edge_panel.handle_visible = v),
+                ),
                 live_slider_row(
                     p,
                     10,
                     L::SlidersHorizontal,
                     "Edge Handle Width",
-                    "Thickness of the collapsed edge trigger strip (4 to 24 logical px).",
+                    "Thickness of the collapsed edge trigger strip (1 to 24 logical px, default 4 px).",
                     format!("{} px", ep.handle_width.round() as u32),
                     hw,
-                    20,
-                    4,
-                    Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.handle_width.round().clamp(4.0, 24.0) - 4.0) as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_width = f32::from(pos) + 4.0)),
+                    23,
+                    3,
+                    Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.handle_width.round().clamp(1.0, 24.0) - 1.0) as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_width = f32::from(pos) + 1.0)),
                     cx,
                 ),
                 live_slider_row(
@@ -553,7 +568,14 @@ fn build_category(
                 ),
                 card(
                     p,
-                    L::Sparkles,
+                    L::CloudSnow,
+                    "Seasonal Snow Theme",
+                    Some("Show or hide the winter snow cap decorations on dock islands."),
+                    sw("sa-seasonal-snow", p, s.seasonal_decor, |st, v| st.seasonal_decor = v),
+                ),
+                card(
+                    p,
+                    L::SlidersHorizontal,
                     "Icon Magnification",
                     Some("How much app icons grow when hovered."),
                     dropdown(
@@ -620,6 +642,13 @@ fn build_category(
             let esh = (tp.edge_strip_height.round().clamp(4.0, 20.0) - 4.0) as u8;
             vec![
                 section(p, "IDLE TOP-CENTER PILL"),
+                card(
+                    p,
+                    L::Monitor,
+                    "macOS Menu Bar Mode",
+                    Some("Replace the floating Top Pill with a full-width top Menu Bar that reserves screen space (no window can go under or above it) with separate icons for every tool."),
+                    sw("sa-macos-menubar", p, tp.menu_bar_mode, |st, v| st.dock_top_pill.menu_bar_mode = v),
+                ),
                 card(
                     p,
                     L::LayoutGrid,
@@ -714,10 +743,10 @@ fn build_category(
                         |st, v| st.dock_search = v,
                     ),
                 ),
-                card(p, L::LayoutGrid, "EasyDock Start Menu", Some("Use EasyDock's Start & Search flyout instead of Windows Start."), sw("sa-own-start", p, s.dock_own_start, |st, v| st.dock_own_start = v)),
-                card(p, L::SlidersHorizontal, "EasyDock Control Centre", Some("Use EasyDock's Wi-Fi, Volume, and Brightness flyout."), sw("sa-own-cc", p, s.dock_own_control_centre, |st, v| st.dock_own_control_centre = v)),
-                card(p, L::Calendar, "EasyDock Calendar", Some("Open EasyDock's calendar flyout when clicking the clock."), sw("sa-own-cal", p, s.dock_own_calendar, |st, v| st.dock_own_calendar = v)),
-                card(p, L::Bell, "EasyDock Notifications", Some("Open EasyDock's notification panel from the bell icon."), sw("sa-own-notif", p, s.dock_own_notifications, |st, v| st.dock_own_notifications = v)),
+                card(p, L::LayoutGrid, "EasyShell Start Menu", Some("Use EasyShell's Start & Search flyout instead of Windows Start."), sw("sa-own-start", p, s.dock_own_start, |st, v| st.dock_own_start = v)),
+                card(p, L::SlidersHorizontal, "EasyShell Control Centre", Some("Use EasyShell's Wi-Fi, Volume, and Brightness flyout."), sw("sa-own-cc", p, s.dock_own_control_centre, |st, v| st.dock_own_control_centre = v)),
+                card(p, L::Calendar, "EasyShell Calendar", Some("Open EasyShell's calendar flyout when clicking the clock."), sw("sa-own-cal", p, s.dock_own_calendar, |st, v| st.dock_own_calendar = v)),
+                card(p, L::Bell, "EasyShell Notifications", Some("Open EasyShell's notification panel from the bell icon."), sw("sa-own-notif", p, s.dock_own_notifications, |st, v| st.dock_own_notifications = v)),
                 card(p, L::Clock, "Show Seconds on Clock", Some("Include seconds in the expanded Tools clock."), sw("sa-clock-sec", p, s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v)),
                 card(p, L::BatteryCharging, "Show Battery Percentage", Some("Show numeric battery percentage next to the battery icon."), sw("sa-batt-pct", p, s.dock_battery_level, |st, v| st.dock_battery_level = v)),
                 card(p, L::ChevronUp, "Compact System Tray", Some("Move extra tray icons into the overflow flyout."), sw("sa-tray-compact", p, s.dock_tray_compact, |st, v| st.dock_tray_compact = v)),
@@ -784,13 +813,13 @@ fn build_category(
             let bnc_pos = (mot.spring_bounce_pct.min(25) / 5) as u8;
             let hov_pos = ((mot.hover_ms.clamp(80, 360) - 80) / 20) as u8;
             vec![
-            section(p, "DOCK LIFECYCLE"),
-            card(p, L::Power, "Enable EasyDock", Some("Start or stop the EasyDock overlay process."), sw("sa-dock-enabled", p, s.dock_enabled, |st, v| st.dock_enabled = v)),
+            section(p, "EASYSHELL LIFECYCLE"),
+            card(p, L::Power, "Enable EasyShell", Some("Start or stop the EasyShell overlay process."), sw("sa-dock-enabled", p, s.dock_enabled, |st, v| st.dock_enabled = v)),
             card(
                 p,
                 L::Play,
-                "Start EasyDock at Windows Startup",
-                Some("Automatically launch EasyDock when you sign in so you don't have to run the executable after restarting."),
+                "Start EasyShell at Windows Startup",
+                Some("Automatically launch EasyShell when you sign in to Windows (path updates automatically if you move the executable)."),
                 switch("sa-run-at-startup", p, run_at_startup, on_startup_toggle),
             ),
             card(p, L::EyeOff, "Hide Windows Taskbar", Some("Hide the built-in Windows taskbar while EasyDock is running."), sw("sa-hide-tb", p, s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)),
@@ -843,7 +872,7 @@ fn build_category(
             live_slider_row(
                 p,
                 20,
-                L::Sparkles,
+                L::Activity,
                 "Spring Bounce (Expand)",
                 "0% = Apple Smooth (critically damped, zero overshoot); 10-25% = Snappy organic bounce on expand.",
                 if mot.spring_bounce_pct == 0 { "Smooth (0%)".into() } else { format!("{}%", mot.spring_bounce_pct.min(25)) },
@@ -888,7 +917,69 @@ fn build_category(
                 ))
                 .into_any_element(),
         ]
-        },
+        }
+        Category::Help => {
+            let help_card = |icon: L, title: &'static str, body: &'static str| {
+                h_flex()
+                    .w_full()
+                    .p_3p5()
+                    .gap_3()
+                    .items_start()
+                    .rounded(px(8.))
+                    .bg(p.content_bg)
+                    .border_1()
+                    .border_color(p.divider)
+                    .child(div().pt_0p5().child(Icon::new(icon).size(px(16.)).text_color(p.accent)))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .gap_1()
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+                            .child(div().text_xs().text_color(p.text_secondary).child(body)),
+                    )
+                    .into_any_element()
+            };
+            vec![
+                section(p, "LAYOUT & NAVIGATION"),
+                help_card(
+                    L::Monitor,
+                    "macOS Menu Bar Mode vs. Top Pill",
+                    "In Top Pill & Menu Bar, toggle macOS Menu Bar Mode to replace the floating Top Pill with a full-width top bar. It registers a native Windows AppBar so maximized windows stop cleanly below it and never go under or above it. Every tool (Start, Search, EasyAwake, EasyStats Menus, EasyBattery, Tray, Control Centre, Calendar, Notifications) has its own dedicated icon.",
+                ),
+                help_card(
+                    L::PanelRight,
+                    "Apps Edge Panel (Invisible Handle & 1px Width)",
+                    "The vertical Apps Edge Panel sits on the Left or Right screen edge and opens smoothly on hover. Under Layout & Mode you can adjust its collapsed handle width down to 1 px (default 4 px) or turn off 'Show Edge Panel Handle' to make the trigger strip completely invisible while still opening on edge hover.",
+                ),
+                section(p, "EASYSTATS MENUS, EASYBATTERY & EASYAWAKE"),
+                help_card(
+                    L::Gauge,
+                    "EasyStats Menus (CPU, Memory & Sensors)",
+                    "Click the gauge icon on the Top Pill or Menu Bar to open EasyStats Menus. Switch tabs at the top between CPU (live User/System history graph, per-core rings, Top 5 CPU processes, GPU rings, Load, Uptime), Memory (Pressure & multi-segment RAM ring, App/Wired/Cached/Free, Top 5 RAM processes, Swap, Disk), and Sensors (CPU/GPU temp rings, thermal zones, Power, Voltage, Current, Frequency).",
+                ),
+                help_card(
+                    L::BatteryCharging,
+                    "EasyBattery (Bypass, Top Up & 40°C Heat Guard)",
+                    "Switch to the Battery tab (or click the battery icon in Menu Bar mode) to open EasyBattery. 'Bypass' toggles Lenovo Conservation Mode (~80% charge limit) directly via EnergyDrv without Lenovo Vantage. 'Top Up' disables Bypass and forces charging to 100% (overriding Heat Guard). Click the Laptop icon (3 badge) to expand the curved Sankey power flow, or click the Grid icon for Health, Cycles, Capacity, Voltage, 40°C Heat Guard, and EasyAwake.",
+                ),
+                help_card(
+                    L::Coffee,
+                    "EasyAwake (Keep Screen Awake)",
+                    "Click the Coffee icon on the expanded Top Pill / Menu Bar (or toggle it in EasyStats & Power) to keep your display awake and prevent Windows sleep. The icon glows amber while active.",
+                ),
+                section(p, "THEMES & WINDOWS STARTUP"),
+                help_card(
+                    L::CloudSnow,
+                    "Translucent Glass & Seasonal Snow Theme",
+                    "Under Appearance & Theme, choose Dark, Light, OLED Black, Acrylic, or Translucent glass and tune opacity. Toggle 'Seasonal Snow Theme' anytime to enable or disable winter snow decorations on the dock.",
+                ),
+                help_card(
+                    L::Power,
+                    "Windows Startup & Automatic Path Refresh",
+                    "Enable 'Start EasyShell at Windows Startup' under System & Behavior. EasyShell writes a per-user Windows Run entry pointing to the main EasyShell executable and automatically refreshes the path whenever you launch EasyShell from a new folder.",
+                ),
+            ]
+        }
     }
 }
 
@@ -1023,7 +1114,7 @@ impl Render for SettingsAppView {
                         .gap_2()
                         .items_center()
                         .children(logo_small.or_else(|| Some(Icon::new(L::PanelBottom).size(px(14.)).text_color(p.accent).into_any_element())))
-                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("EasyDock Hub")),
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("EasyShell Hub")),
                 ),
             )
             .child(
@@ -1051,7 +1142,7 @@ impl Render for SettingsAppView {
                                     .child(
                                         v_flex()
                                             .gap_0p5()
-                                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyDock Hub"))
+                                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyShell Hub"))
                                             .child(div().text_xs().text_color(p.text_secondary).child(format!("v{}", env!("CARGO_PKG_VERSION")))),
                                     ),
                             )
@@ -1072,7 +1163,7 @@ impl Render for SettingsAppView {
                                         .hover(|st| st.bg(p.pressed))
                                         .cursor_pointer()
                                         .child(Icon::new(L::Power).size(px(14.)).text_color(p.accent))
-                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Launch / Restart Dock"))
+                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Launch / Restart EasyShell"))
                                         .on_click(|_, _, cx| {
                                             if !cx.global::<Settings>().dock_enabled {
                                                 settings::update(cx, |st| st.dock_enabled = true);

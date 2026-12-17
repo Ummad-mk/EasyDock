@@ -45,14 +45,16 @@ pub fn open_dock_settings_app(cx: &mut gpui_kit::App) {
         return;
     }
     if let Ok(exe) = std::env::current_exe() {
-        let hub_exe = exe.with_file_name("EasyDockHub.exe");
-        if hub_exe.is_file() {
-            std::thread::spawn(move || {
-                if let Err(e) = std::process::Command::new(hub_exe).spawn() {
-                    log::warn!("dock: cannot start EasyDockHub: {e}");
-                }
-            });
-            return;
+        for candidate in ["EasyShellHub.exe", "EasyDockHub.exe"] {
+            let hub_exe = exe.with_file_name(candidate);
+            if hub_exe.is_file() {
+                std::thread::spawn(move || {
+                    if let Err(e) = std::process::Command::new(hub_exe).spawn() {
+                        log::warn!("dock: cannot start Hub executable: {e}");
+                    }
+                });
+                return;
+            }
         }
     }
     crate::settings_app::open_window(cx);
