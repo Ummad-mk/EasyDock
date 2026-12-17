@@ -376,9 +376,12 @@ pub struct TopPillSettings {
     pub show_notif_dot_in_idle: bool,
     /// Show the EasyStats Menus icon in the medium idle Clock Pill.
     pub show_sysmon_in_idle: bool,
-    /// Replace the floating Top Pill with a full-width macOS-style Menu Bar that reserves screen space.
+    /// Replace the floating Top Pill with a full-width edge-to-edge EasyBar that reserves screen space.
     #[serde(default)]
     pub menu_bar_mode: bool,
+    /// Optional independent theme for EasyBar (`None` = follow Shell theme).
+    #[serde(default)]
+    pub menu_bar_theme: Option<ThemePref>,
 }
 
 /// User-tunable Apple HIG spring motion parameters for the dock, Edge Panel, and Top Pill.
@@ -418,6 +421,7 @@ impl Default for TopPillSettings {
             show_notif_dot_in_idle: true,
             show_sysmon_in_idle: false,
             menu_bar_mode: false,
+            menu_bar_theme: None,
         }
     }
 }
@@ -1300,6 +1304,9 @@ pub struct Settings {
     /// The season's decorations (the New Year's: snow on the Dock's islands, ice on the search fields), drawn only while the season an
     /// update turned on holds (`seasonal::SEASON`). On: outside a season it changes nothing, and a seasonal touch nobody turns on is a
     /// touch nobody sees. Settings > General > Seasonal.
+    /// Display temperatures in Fahrenheit (°F) instead of Celsius (°C) across EasyStats Menus & EasyBattery.
+    #[serde(default)]
+    pub temp_unit_fahrenheit: bool,
     pub seasonal_decor: bool,
     /// The first day of the season whose notice was shown (`seasonal::notice_once`, "2026-12-10"): each season says once that its
     /// decorations are on and where they are turned off.
@@ -2029,6 +2036,7 @@ impl Default for Settings {
             hg_freeze_behind: false,
             font: None,
             text_percent: 100,
+            temp_unit_fahrenheit: false,
             seasonal_decor: true,
             seasonal_notice: String::new(),
             show_toolbar: true,
