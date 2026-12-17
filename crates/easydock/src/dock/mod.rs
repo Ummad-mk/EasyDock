@@ -60,6 +60,7 @@ mod grow_host;
 mod grow_head;
 mod grow_view;
 mod host;
+mod split_motion;
 pub(crate) use host::dock_edge;
 mod hover_preview;
 mod island_menu;

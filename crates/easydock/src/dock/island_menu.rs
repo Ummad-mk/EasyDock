@@ -65,6 +65,8 @@ pub enum Spot {
     RecycleBin,
     /// The Downloads folder's icon on the middle island.
     Downloads,
+    /// The keep-awake coffee button: the duration list, and nothing else.
+    Awake,
 }
 
 /// A page of Windows' Settings (or Windows Security) a row opens.
@@ -131,6 +133,8 @@ pub enum Row {
     ImeSwitch(u8),
     /// The foot of the input language's list, as Windows' own has it: the language and keyboard settings.
     MoreKeyboard,
+    /// Keep the PC awake for one of [`rf_win::sysstatus::toggles::AwakeSpan::CHOICES`] (the index).
+    Awake(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,6 +152,8 @@ pub enum Head {
     Symbols,
     /// The title of the input language's list, with its shortcut.
     Methods,
+    /// The coffee button's menu: how long the PC stays awake.
+    Awake,
 }
 
 /// The Settings page of one of the island's own symbols (none for safe removal and the volume: the click opens their panel).
@@ -198,6 +204,11 @@ pub fn items(spot: Spot, right: bool, home: bool, offered: &[Status], tray: bool
             v.push(Item::Row(Row::OpenDownloads));
             v.push(Item::Separator);
             v.push(Item::Row(Row::HidePlace(rf_win::dock::Place::Downloads)));
+        }
+        Spot::Awake => {
+            v.push(Item::Header(Head::Awake));
+            v.extend((0..rf_win::sysstatus::toggles::AwakeSpan::CHOICES.len()).map(|i| Item::Row(Row::Awake(i as u8))));
+            return v;
         }
         Spot::Glass => {
             v.push(Item::Row(Row::TaskManager));
@@ -753,6 +764,12 @@ impl MenuView {
             Row::Quit => {
                 std::thread::spawn(super::control::stop_now);
             }
+            Row::Awake(i) => {
+                if let Some(span) = rf_win::sysstatus::toggles::AwakeSpan::CHOICES.get(usize::from(i)).copied() {
+                    rf_win::sysstatus::toggles::activate(span);
+                    super::right::refresh_awake(cx);
+                }
+            }
         }
         self.closing = true;
         cx.defer(|cx| close(CloseCause::Chosen, cx));
@@ -815,6 +832,7 @@ fn ticked(row: Row, cx: &App) -> Option<bool> {
         Row::LockIcons => Some(st.is_some_and(|s| s.dock_lock_icons)),
         Row::Labels => Some(st.is_some_and(|s| s.dock_labels)),
         Row::Magnify(m) => Some(st.is_some_and(|s| s.dock_magnify == m)),
+        Row::Awake(i) => Some(rf_win::sysstatus::toggles::AwakeSpan::CHOICES.get(usize::from(i)).is_some_and(|s| *s == rf_win::sysstatus::toggles::checked_span())),
         _ => None,
     }
 }
@@ -854,6 +872,20 @@ fn label(row: Row) -> (Option<L>, String, Option<&'static str>) {
         // (drawn as a row of Windows' own list, with the input method's names: `MenuView::render`)
         Row::ImeSwitch(_) => (None, String::new(), None),
         Row::MoreKeyboard => (None, t!("Diğer klavye ayarları").to_string(), None),
+        Row::Awake(i) => {
+            let text = match rf_win::sysstatus::toggles::AwakeSpan::CHOICES.get(usize::from(i)).copied() {
+                Some(rf_win::sysstatus::toggles::AwakeSpan::Indefinite) => t!("Süresiz (Varsayılan)").to_string(),
+                Some(rf_win::sysstatus::toggles::AwakeSpan::Minutes(5)) => t!("5 dakika").to_string(),
+                Some(rf_win::sysstatus::toggles::AwakeSpan::Minutes(10)) => t!("10 dakika").to_string(),
+                Some(rf_win::sysstatus::toggles::AwakeSpan::Minutes(15)) => t!("15 dakika").to_string(),
+                Some(rf_win::sysstatus::toggles::AwakeSpan::Minutes(30)) => t!("30 dakika").to_string(),
+                Some(rf_win::sysstatus::toggles::AwakeSpan::Minutes(60)) => t!("1 saat").to_string(),
+                Some(rf_win::sysstatus::toggles::AwakeSpan::Minutes(120)) => t!("2 saat").to_string(),
+                Some(rf_win::sysstatus::toggles::AwakeSpan::Minutes(300)) => t!("5 saat").to_string(),
+                _ => String::new(),
+            };
+            (None, text, None)
+        }
     }
 }
 
@@ -979,6 +1011,7 @@ impl Render for MenuView {
                         Head::Magnify => t!("Simge büyütme"),
                         Head::Symbols => t!("Gösterilen simgeler"),
                         Head::Methods => t!("Klavye düzeni"),
+                        Head::Awake => t!("Süre için etkinleştir"),
                     })
                     .into_any_element(),
                 Item::Separator => div()
@@ -1038,6 +1071,10 @@ mod tests {
         assert_eq!(rows(&m), [Row::Page(Page::Language), Row::Hide(Status::Language), Row::DockSettings]);
         assert_eq!(rows(&items(Spot::Status(Status::Eject), true, true, &[], true)), [Row::Hide(Status::Eject), Row::DockSettings], "safe removal has no page");
         assert_eq!(rows(&items(Spot::Clock, true, false, &[], false)), [Row::Page(Page::DateTime), Row::DockSettings]);
+        let awake = rows(&items(Spot::Awake, true, true, &[], false));
+        assert_eq!(awake.len(), 8);
+        assert!(matches!(awake[0], Row::Awake(0)));
+        assert!(!awake.contains(&Row::DockSettings), "the coffee menu is only the durations");
         assert_eq!(rows(&items(Spot::Bell, true, false, &[], false)), [Row::Page(Page::Notifications), Row::DockSettings]);
         // discussion 1439: the Recycle Bin's icon can empty it, and either place can be hidden on its own
         assert_eq!(rows(&items(Spot::RecycleBin, false, true, &[], false)), [Row::OpenBin, Row::RestoreLastDeleted, Row::EmptyBin, Row::HidePlace(rf_win::dock::Place::RecycleBin), Row::DockSettings]);
