@@ -16,7 +16,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f?style=for-the-badge)](Cargo.toml)
 
 <p>
-  <a href="https://github.com/Ummad-mk/EasyDock/releases/latest"><strong>Download Latest Release (v2.4.0)</strong></a>
+  <a href="https://github.com/Ummad-mk/EasyDock/releases/latest"><strong>Download Latest Release (v2.4.1)</strong></a>
   &nbsp;&bull;&nbsp;
   <a href="#live-demos">Watch Live Demos</a>
   &nbsp;&bull;&nbsp;
@@ -48,7 +48,7 @@ The default Windows taskbar stays locked across the bottom of every screen, eats
 
 ## Live Demos
 
-See **EasyDock v2.4.0** in motion — powered by velocity-preserving critically damped Apple HIG springs across every hover glide, expansion, and flyout transition.
+See **EasyDock v2.4.1** in motion — powered by velocity-preserving critically damped Apple HIG springs across every hover glide, expansion, and flyout transition.
 
 <table>
   <tr>
@@ -143,7 +143,7 @@ Every system flyout anchors right below the Top Pill or beside the Edge Panel wi
 
 ## Quick Start (Pre-Built Release)
 
-1. Download **`EasyDock-v2.4.0-win64.zip`** (or both `EasyDock.exe` and `EasyDockHub.exe`) from the [**GitHub Releases**](https://github.com/Ummad-mk/EasyDock/releases/latest) page.
+1. Download **`EasyDock-v2.4.1-win64.zip`** (or both `EasyDock.exe` and `EasyDockHub.exe`) from the [**GitHub Releases**](https://github.com/Ummad-mk/EasyDock/releases/latest) page.
 2. Keep **`EasyDock.exe`** and **`EasyDockHub.exe`** in the same folder.
 3. Run **`EasyDock.exe`** to launch the dock (or open **`EasyDockHub.exe`** first to customize your layout, surface material, and Edge Handle sizing).
 

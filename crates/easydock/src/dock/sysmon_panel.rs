@@ -1,15 +1,18 @@
 //! Hover-activated System Monitor flyout anchored below the Top-Center Pill:
-//! displays live CPU, RAM, GPU VRAM, and Disk usage as smooth color-coded pie/ring gauges.
+//! displays live CPU, RAM, GPU VRAM, and Disk usage as smooth color-coded pie/ring gauges,
+//! plus live System/GPU Temperature (°C) and Fan Speed pills.
 //!
-//! Lazily creates a single never-activated glass popup window on first hover and stops
-//! its 1-second telemetry sampler immediately when hidden (0% CPU when closed).
+//! Uses a 100 ms Win32 pointer-bounds watcher while open (since GPUI's `on_hover(false)` does
+//! not always fire when the pointer exits an unactivated `WS_POPUP` window onto the desktop),
+//! guaranteeing the card hides cleanly and lets the Top Pill compact automatically.
 
 use std::cell::RefCell;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::assets::IconName as L;
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::*;
 use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
@@ -22,17 +25,19 @@ use super::popup_win;
 use crate::glass_watch::PopupGlass;
 
 const CARD_W: f32 = 340.0;
-const CARD_H: f32 = 154.0;
-const CLOSE_GRACE_MS: u64 = 260;
+const CARD_H: f32 = 186.0;
+const CLOSE_GRACE_MS: u64 = 240;
+const CURSOR_WATCH_EVERY: Duration = Duration::from_millis(90);
 const REFRESH_EVERY: Duration = Duration::from_secs(1);
 
 struct SysMonHost {
     handle: Option<WindowHandle<SysMonView>>,
     hwnd: isize,
+    mon: MonId,
+    card_rect: Rect,
     shown: bool,
-    hovered_trigger: bool,
-    hovered_card: bool,
-    close_gen: u64,
+    last_inside_at: Instant,
+    watch_task: Option<Task<()>>,
     poll_task: Option<Task<()>>,
     sampler: Sampler,
     snap: Snapshot,
@@ -45,10 +50,11 @@ fn host_mut(cx: &mut App) -> &mut SysMonHost {
         cx.set_global(SysMonHost {
             handle: None,
             hwnd: 0,
+            mon: MonId::HOME,
+            card_rect: Rect::new(0, 0, 0, 0),
             shown: false,
-            hovered_trigger: false,
-            hovered_card: false,
-            close_gen: 0,
+            last_inside_at: Instant::now(),
+            watch_task: None,
             poll_task: None,
             sampler: Sampler::new(),
             snap: Snapshot::default(),
@@ -64,45 +70,9 @@ pub fn is_shown(cx: &App) -> bool {
 pub fn hover_trigger(mon: MonId, on: bool, cx: &mut App) {
     if on {
         let h = host_mut(cx);
-        h.hovered_trigger = true;
-        h.close_gen = h.close_gen.wrapping_add(1);
+        h.last_inside_at = Instant::now();
         show(mon, cx);
-    } else {
-        let h = host_mut(cx);
-        h.hovered_trigger = false;
-        schedule_hide(cx);
     }
-}
-
-fn hover_card(on: bool, cx: &mut App) {
-    let h = host_mut(cx);
-    h.hovered_card = on;
-    if on {
-        h.close_gen = h.close_gen.wrapping_add(1);
-    } else {
-        schedule_hide(cx);
-    }
-}
-
-fn schedule_hide(cx: &mut App) {
-    let close_gen = {
-        let h = host_mut(cx);
-        if h.hovered_trigger || h.hovered_card || !h.shown {
-            return;
-        }
-        h.close_gen = h.close_gen.wrapping_add(1);
-        h.close_gen
-    };
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(Duration::from_millis(CLOSE_GRACE_MS)).await;
-        let _ = cx.update(|cx| {
-            let should_hide = cx.try_global::<SysMonHost>().is_some_and(|h| h.close_gen == close_gen && !h.hovered_trigger && !h.hovered_card);
-            if should_hide {
-                hide(cx);
-            }
-        });
-    })
-    .detach();
 }
 
 pub fn hide(cx: &mut App) {
@@ -114,8 +84,7 @@ pub fn hide(cx: &mut App) {
     let handle = h.handle;
     let h = host_mut(cx);
     h.shown = false;
-    h.hovered_trigger = false;
-    h.hovered_card = false;
+    h.watch_task = None;
     h.poll_task = None;
     if let Some(handle) = handle {
         let _ = handle.update(cx, |v, _, _| {
@@ -127,6 +96,10 @@ pub fn hide(cx: &mut App) {
             geo::hide(hwnd);
         });
     }
+}
+
+fn pointer_in_rect(px_x: i32, px_y: i32, r: Rect, pad_x: i32, pad_top: i32, pad_bottom: i32) -> bool {
+    px_x >= r.left - pad_x && px_x <= r.right + pad_x && px_y >= r.top - pad_top && px_y <= r.bottom + pad_bottom
 }
 
 fn show(mon: MonId, cx: &mut App) {
@@ -181,7 +154,13 @@ fn show(mon: MonId, cx: &mut App) {
 
     let hwnd = host_mut(cx).hwnd;
     let was_shown = host_mut(cx).shown;
-    host_mut(cx).shown = true;
+    {
+        let st = host_mut(cx);
+        st.shown = true;
+        st.mon = mon;
+        st.card_rect = target;
+        st.last_inside_at = Instant::now();
+    }
 
     let _ = handle.update(cx, |v, _, cx| {
         v.snap = snap;
@@ -201,6 +180,42 @@ fn show(mon: MonId, cx: &mut App) {
     }
 
     if !was_shown {
+        // 90 ms Win32 cursor watcher: closes the flyout reliably when the pointer leaves both the Top Pill and the card.
+        let watch = cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(CURSOR_WATCH_EVERY).await;
+                let keep = cx.update(|cx| {
+                    let Some((shown, mon, card_rect, last_inside)) =
+                        cx.try_global::<SysMonHost>().map(|s| (s.shown, s.mon, s.card_rect, s.last_inside_at))
+                    else {
+                        return false;
+                    };
+                    if !shown {
+                        return false;
+                    }
+                    let pill_rect = host::visible_glass_rect_on(mon, Kind::Right, cx);
+                    let inside = geo::cursor().is_some_and(|(px_x, px_y)| {
+                        let in_card = pointer_in_rect(px_x, px_y, card_rect, 12, 18, 12);
+                        let in_pill = pill_rect.is_some_and(|pr| pointer_in_rect(px_x, px_y, pr, 12, 12, 18));
+                        in_card || in_pill
+                    });
+                    if inside {
+                        host_mut(cx).last_inside_at = Instant::now();
+                        true
+                    } else if last_inside.elapsed() >= Duration::from_millis(CLOSE_GRACE_MS) {
+                        hide(cx);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if !keep {
+                    break;
+                }
+            }
+        });
+        host_mut(cx).watch_task = Some(watch);
+
         let task = cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(REFRESH_EVERY).await;
@@ -255,7 +270,6 @@ fn pie_ring(pct: u8, color_rgb: u32, track_rgba: Hsla, text_color: Hsla, label: 
                     let stroke = 5.5_f32;
                     let mid_r = (outer_r - stroke * 0.5).max(4.0);
 
-                    // Background track ring (36-segment smooth loop)
                     let mut track = PathBuilder::stroke(px(stroke));
                     let segs = 36usize;
                     for i in 0..=segs {
@@ -271,7 +285,6 @@ fn pie_ring(pct: u8, color_rgb: u32, track_rgba: Hsla, text_color: Hsla, label: 
                         window.paint_path(path, track_rgba);
                     }
 
-                    // Active colored pie/donut arc proportional to usage %
                     if frac > 0.005 {
                         let arc_segs = ((frac * 40.0).ceil() as usize).max(2);
                         let mut arc = PathBuilder::stroke(px(stroke));
@@ -315,7 +328,7 @@ fn pie_ring(pct: u8, color_rgb: u32, track_rgba: Hsla, text_color: Hsla, label: 
 }
 
 impl Render for SysMonView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let (pal, _) = host::frame_palette(&self.island, window);
         let fallback = self.glass.as_ref().is_none_or(|g| g.fallback());
         let dark = pal.mix < 0.5;
@@ -328,6 +341,7 @@ impl Render for SysMonView {
         };
         let border: Hsla = if dark { rgba(0xFFFFFF26).into() } else { rgba(0x0000001E).into() };
         let track: Hsla = if dark { rgba(0xFFFFFF1F).into() } else { rgba(0x0000001A).into() };
+        let chip_bg: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000E).into() };
         let fg = pal.text().hsla();
 
         let s = self.snap;
@@ -336,6 +350,15 @@ impl Render for SysMonView {
         let mut badge_bg: Hsla = rgb(badge_rgb).into();
         badge_bg.a = 0.20;
         let badge_fg: Hsla = rgb(badge_rgb).into();
+
+        let (temp_text, temp_color): (String, Hsla) = match s.temp_c {
+            Some(c) => (format!("{:.0}°C", c.round()), rgb(sysmon::temp_color_rgb(c)).into()),
+            None => ("N/A".into(), Hsla { a: 0.65, ..fg }),
+        };
+        let (fan_text, fan_color): (String, Hsla) = match s.fan_pct {
+            Some(pct) => (format!("{pct}%"), rgb(sysmon::usage_color_rgb(pct)).into()),
+            None => ("Auto".into(), Hsla { a: 0.75, ..fg }),
+        };
 
         let ram_detail = if s.ram_total_gb > 0.0 {
             format!("{:.1}/{:.0}G", s.ram_used_gb, s.ram_total_gb)
@@ -357,12 +380,11 @@ impl Render for SysMonView {
             .id("sysmon-hover-card")
             .size_full()
             .p(px(12.0))
-            .gap(px(10.0))
+            .gap(px(9.0))
             .rounded(px(16.0))
             .bg(bg)
             .border_1()
             .border_color(border)
-            .on_hover(cx.listener(|_, on: &bool, _, cx| hover_card(*on, cx)))
             .child(
                 h_flex()
                     .w_full()
@@ -397,6 +419,47 @@ impl Render for SysMonView {
                     .child(pie_ring(s.ram_pct, sysmon::usage_color_rgb(s.ram_pct), track, fg, "RAM", ram_detail))
                     .child(pie_ring(s.gpu_pct, sysmon::usage_color_rgb(s.gpu_pct), track, fg, "GPU", gpu_detail))
                     .child(pie_ring(s.disk_pct, sysmon::usage_color_rgb(s.disk_pct), track, fg, "Disk", disk_detail)),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap(px(8.0))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .h(px(26.0))
+                            .px(px(10.0))
+                            .rounded(px(8.0))
+                            .bg(chip_bg)
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                h_flex()
+                                    .gap(px(5.0))
+                                    .items_center()
+                                    .child(Icon::new(L::Thermometer).size(px(13.0)).text_color(temp_color))
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.78, ..fg }).child("Temp")),
+                            )
+                            .child(div().text_size(px(11.5)).font_weight(FontWeight::BOLD).text_color(temp_color).child(temp_text)),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .h(px(26.0))
+                            .px(px(10.0))
+                            .rounded(px(8.0))
+                            .bg(chip_bg)
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                h_flex()
+                                    .gap(px(5.0))
+                                    .items_center()
+                                    .child(Icon::new(L::Wind).size(px(13.0)).text_color(fan_color))
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.78, ..fg }).child("Fan")),
+                            )
+                            .child(div().text_size(px(11.5)).font_weight(FontWeight::BOLD).text_color(fan_color).child(fan_text)),
+                    ),
             )
     }
 }
