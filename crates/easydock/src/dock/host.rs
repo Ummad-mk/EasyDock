@@ -562,9 +562,6 @@ fn split_left_section_width(search: crate::settings::DockSearch) -> f32 {
     super::plan::SIDE_PAD + super::plan::LOGO + search_part + super::plan::SIDE_PAD
 }
 
-const EDGE_STRIP_IDLE_W: f32 = 136.0;
-const EDGE_STRIP_IDLE_H: f32 = 12.0;
-
 fn split_compact_target(style: crate::settings::TopPillIdleStyle, has_max: bool) -> f32 {
     match style {
         crate::settings::TopPillIdleStyle::Adaptive => {
@@ -581,8 +578,10 @@ fn split_compact_target(style: crate::settings::TopPillIdleStyle, has_max: bool)
 
 fn split_top_idle_dims(tp: crate::settings::TopPillSettings, top_compact: f32) -> (f32, f32) {
     let c = top_compact.clamp(0.0, 1.0);
-    let w = tp.idle_width + (EDGE_STRIP_IDLE_W - tp.idle_width) * c;
-    let h = tp.idle_height + (EDGE_STRIP_IDLE_H - tp.idle_height) * c;
+    let sw = tp.edge_strip_width.clamp(48.0, 200.0);
+    let sh = tp.edge_strip_height.clamp(4.0, 20.0);
+    let w = tp.idle_width + (sw - tp.idle_width) * c;
+    let h = tp.idle_height + (sh - tp.idle_height) * c;
     (w, h)
 }
 
@@ -619,7 +618,12 @@ fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, p
         layout::Placement { window: full_pl.window, glass: top_rect }
     } else if top_compact > 0.0 && top_compact < 1.0 {
         // While morphing between Clock Pill and Edge Strip at rest, hold the larger idle swapchain bounds so glass never clips.
-        let full_rect = layout::top_pill_idle_rect(mon.rect, tp.idle_width.max(EDGE_STRIP_IDLE_W), tp.idle_height.max(EDGE_STRIP_IDLE_H), side_unit);
+        let full_rect = layout::top_pill_idle_rect(
+            mon.rect,
+            tp.idle_width.max(tp.edge_strip_width.clamp(48.0, 200.0)),
+            tp.idle_height.max(tp.edge_strip_height.clamp(4.0, 20.0)),
+            side_unit,
+        );
         let full_pl = layout::top_pill_placement(full_rect, mon.rect, side_unit, shadow);
         layout::Placement { window: full_pl.window, glass: top_rect }
     } else {

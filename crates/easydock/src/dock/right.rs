@@ -1046,9 +1046,9 @@ impl Render for RightIsland {
             let unread = badge.filter(|&n| n > 0);
             let accent: Hsla = gpui_kit::rgb(super::host::env_on(mon, cx).accent).into();
             let pill_box = super::host::glass_box_logical_on(mon, Kind::Right, cx);
-            let (pill_w, pill_h) = pill_box.map_or((136.0 * k, 12.0 * k), |[_, _, w, h]| (w, h));
-            let grip_w = (48.0 * k).min((pill_w - 16.0).max(16.0));
-            let grip_h = 3.0_f32.min((pill_h * 0.4).max(2.0));
+            let (pill_w, pill_h) = pill_box.map_or((tp.edge_strip_width.clamp(48.0, 200.0) * k, tp.edge_strip_height.clamp(4.0, 20.0) * k), |[_, _, w, h]| (w, h));
+            let grip_w = (pill_w * 0.42).clamp(18.0, 56.0).min((pill_w - 10.0).max(12.0));
+            let grip_h = (pill_h * 0.32).clamp(2.0, 3.0);
             let grip_left = ((pill_w - grip_w) * 0.5).max(0.0);
             let grip_top = ((pill_h - grip_h) * 0.5).max(0.0);
             return super::host::island_box(pal, fallback, k)

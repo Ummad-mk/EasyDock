@@ -358,10 +358,16 @@ pub struct TopPillSettings {
     pub idle_width: f32,
     /// Idle pill height in logical px.
     pub idle_height: f32,
+    /// Compact Top Edge Strip width in logical px (48..=200, default 96).
+    pub edge_strip_width: f32,
+    /// Compact Top Edge Strip height in logical px (4..=20, default 8).
+    pub edge_strip_height: f32,
     /// Show compact clock in the idle top pill.
     pub show_clock_in_idle: bool,
     /// Show notification dot/count in the idle top pill.
     pub show_notif_dot_in_idle: bool,
+    /// Show the CPU/RAM/GPU/Disk system monitor icon in the medium idle Clock Pill.
+    pub show_sysmon_in_idle: bool,
 }
 
 /// User-tunable Apple HIG spring motion parameters for the dock, Edge Panel, and Top Pill.
@@ -395,8 +401,11 @@ impl Default for TopPillSettings {
             idle_style: TopPillIdleStyle::Adaptive,
             idle_width: 160.0,
             idle_height: 32.0,
+            edge_strip_width: 96.0,
+            edge_strip_height: 8.0,
             show_clock_in_idle: true,
             show_notif_dot_in_idle: true,
+            show_sysmon_in_idle: false,
         }
     }
 }
@@ -3596,8 +3605,11 @@ dock_own_notifications = 3
                 idle_style: super::TopPillIdleStyle::ClockPill,
                 idle_width: 180.0,
                 idle_height: 30.0,
+                edge_strip_width: 88.0,
+                edge_strip_height: 6.0,
                 show_clock_in_idle: false,
                 show_notif_dot_in_idle: true,
+                show_sysmon_in_idle: true,
             },
             ..Default::default()
         };
