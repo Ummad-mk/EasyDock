@@ -851,7 +851,16 @@ fn build_category(
             let hov_pos = ((mot.hover_ms.clamp(80, 360) - 80) / 20) as u8;
             vec![
             section(p, "EASYSHELL LIFECYCLE"),
-            card(p, L::Power, "Enable EasyShell", Some("Start or stop the EasyShell overlay process."), sw("sa-dock-enabled", p, s.dock_enabled, |st, v| st.dock_enabled = v)),
+            card(p, L::Power, "Enable EasyShell", Some("Start or stop the EasyShell overlay process."), sw("sa-dock-enabled", p, s.dock_enabled, |st, v| {
+                st.dock_enabled = v;
+                if !v {
+                    // Secondary safety net: after giving EasyShell 1.2s to stop cleanly, verify Windows taskbar & auto-hide are restored.
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(1200));
+                        crate::shell::taskbar_hide::emergency_restore_now();
+                    });
+                }
+            })),
             card(
                 p,
                 L::Play,
@@ -859,7 +868,31 @@ fn build_category(
                 Some("Automatically launch EasyShell when you sign in to Windows (path updates automatically if you move the executable)."),
                 switch("sa-run-at-startup", p, run_at_startup, on_startup_toggle),
             ),
-            card(p, L::EyeOff, "Hide Windows Taskbar", Some("Hide the built-in Windows taskbar while EasyDock is running."), sw("sa-hide-tb", p, s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)),
+            card(p, L::EyeOff, "Hide Windows Taskbar", Some("Hide the built-in Windows taskbar while EasyShell is running."), sw("sa-hide-tb", p, s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)),
+            card(
+                p,
+                L::RotateCcw,
+                "Restore Windows Taskbar",
+                Some("Immediately show the Windows taskbar, restore work areas, and reset Explorer auto-hide."),
+                div()
+                    .id("sa-restore-taskbar-btn")
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .rounded(px(8.0))
+                    .bg(p.content_bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.hover))
+                    .on_click(|_, _, _| {
+                        crate::shell::taskbar_hide::emergency_restore_now();
+                    })
+                    .child("Restore Now")
+                    .into_any_element(),
+            ),
             card(p, L::Monitor, "Show on All Monitors", Some("Display EasyDock across every connected monitor."), sw("sa-all-mons", p, s.dock_all_monitors, |st, v| st.dock_all_monitors = v)),
             section(p, "CLASSIC BEHAVIOUR & ANIMATIONS"),
             card(p, L::ArrowDownToLine, "Auto-Hide (Classic Mode)", Some("Automatically tuck the classic dock away when idle."), sw("sa-autohide", p, s.dock_autohide, |st, v| st.dock_autohide = v)),

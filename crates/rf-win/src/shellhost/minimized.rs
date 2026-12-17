@@ -168,15 +168,20 @@ impl MinimizedKeeper {
                 Done::Nothing
             }
         } else {
-            let (Some(ours), Some(before)) = (self.applied.take(), self.before.take()) else { return Done::Nothing };
-            // somebody else changed it since: leave it alone
+            let (Some(ours), Some(before)) = (self.applied, self.before) else { return Done::Nothing };
+            // somebody else changed it since: leave it alone and clear our tracking
             if api.get() != Some(ours) {
+                self.applied = None;
+                self.before = None;
                 return Done::Nothing;
             }
             if api.set(before, Write::Restore) {
+                self.applied = None;
+                self.before = None;
                 self.last_held = None;
                 Done::Restored
             } else {
+                // Keep `applied` and `before` intact so a subsequent call can retry.
                 self.last_held = Some(Held::Refused);
                 Done::Nothing
             }
@@ -279,15 +284,55 @@ pub fn park_shown_bars() -> usize {
     moved
 }
 
-/// Ensures `ARW_HIDE` is active in the current session and immediately parks any minimized
-/// window titlebars currently visible at the bottom-left of the desktop off-screen at `(-32000, -32000)`.
-/// Used when EasyShell hides Explorer's taskbar so minimized apps never leave a stray dark pill on the desktop.
+static SAVED_MIN_METRICS: std::sync::Mutex<Option<(Metrics, Metrics)>> = std::sync::Mutex::new(None);
+
+/// Restores the original `MINIMIZEDMETRICS` saved by [`hide_minimized_bars_while_taskbar_hidden`]
+/// if the session's current metrics still match what we applied.
+pub fn restore_minimized_bars_metrics() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MINIMIZEDMETRICS, MINIMIZEDMETRICS_ARRANGE, SPI_SETMINIMIZEDMETRICS,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    let saved = {
+        let g = SAVED_MIN_METRICS.lock().unwrap_or_else(|p| p.into_inner());
+        *g
+    };
+    let Some((before, applied)) = saved else { return false };
+    if SystemMetrics.get() != Some(applied) {
+        *SAVED_MIN_METRICS.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        return false;
+    }
+    let mut m = MINIMIZEDMETRICS {
+        cbSize: size_of::<MINIMIZEDMETRICS>() as u32,
+        iWidth: before.width,
+        iHorzGap: before.horz_gap,
+        iVertGap: before.vert_gap,
+        iArrange: MINIMIZEDMETRICS_ARRANGE(before.arrange as i32),
+    };
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_SETMINIMIZEDMETRICS,
+            m.cbSize,
+            Some(&mut m as *mut MINIMIZEDMETRICS as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(WRITE_FLAGS),
+        )
+    }
+    .is_ok();
+    if ok {
+        *SAVED_MIN_METRICS.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+    ok
+}
+
+/// Ensures `ARW_HIDE` is active in the current session (recording the original metrics once for restore)
+/// and asynchronously parks any minimized window titlebars currently visible on the desktop off-screen.
 pub fn hide_minimized_bars_while_taskbar_hidden() -> usize {
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowRect, IsHungAppWindow, IsIconic, IsWindowVisible, MINIMIZEDMETRICS,
-        MINIMIZEDMETRICS_ARRANGE, SPI_SETMINIMIZEDMETRICS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, SystemParametersInfoW,
+        MINIMIZEDMETRICS_ARRANGE, SPI_SETMINIMIZEDMETRICS, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
+        SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos,
+        SystemParametersInfoW,
     };
     use windows::core::BOOL;
 
@@ -301,13 +346,20 @@ pub fn hide_minimized_bars_while_taskbar_hidden() -> usize {
                 iVertGap: next.vert_gap,
                 iArrange: MINIMIZEDMETRICS_ARRANGE(next.arrange as i32),
             };
-            unsafe {
-                let _ = SystemParametersInfoW(
+            let ok = unsafe {
+                SystemParametersInfoW(
                     SPI_SETMINIMIZEDMETRICS,
                     m.cbSize,
                     Some(&mut m as *mut MINIMIZEDMETRICS as *mut _),
                     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(WRITE_FLAGS),
-                );
+                )
+            }
+            .is_ok();
+            if ok {
+                let mut g = SAVED_MIN_METRICS.lock().unwrap_or_else(|p| p.into_inner());
+                if g.is_none() {
+                    *g = Some((cur, next));
+                }
             }
         }
     }
@@ -333,7 +385,16 @@ pub fn hide_minimized_bars_while_taskbar_hidden() -> usize {
         let h = HWND(h as *mut _);
         unsafe {
             if IsIconic(h).as_bool()
-                && SetWindowPos(h, None, PARKED, PARKED, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
+                && SetWindowPos(
+                    h,
+                    None,
+                    PARKED,
+                    PARKED,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                )
+                .is_ok()
             {
                 moved += 1;
             }

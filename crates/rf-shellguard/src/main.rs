@@ -12,7 +12,7 @@ use rf_shellguard::cli::{self, Mode};
 use rf_shellguard::fakes::{MemRegistry, NoHotkey, NullTaskbar, NullWorkAreas, new_rec};
 use rf_shellguard::runner::{RunConfig, run_guard};
 use rf_shellguard::statefile::{self, FsStore, ShellStateFile};
-use rf_shellguard::sys::{Clock, HostLaunch, HostLink, Hotkey, Registry, Sys, TaskbarVisibility, WorkAreas};
+use rf_shellguard::sys::{Clock, HostLaunch, HostLink, Hotkey, Registry, StateStore, Sys, TaskbarVisibility, WorkAreas};
 use rf_shellguard::win::hotkey::RealHotkey;
 use rf_shellguard::win::link::RealLink;
 use rf_shellguard::win::procs::RealProcesses;
@@ -78,6 +78,7 @@ fn main() -> ExitCode {
     let mut logf = |s: &str| log.line(s);
     let code = match args.mode {
         Mode::Beside(pid) => run_beside(&args, &dir, pid, &mut logf),
+        Mode::RestoreTaskbar => run_restore_taskbar(&dir, &mut logf),
         _ => run_shell(&args, &dir, &mut logf),
     };
     log.line(&format!("exit {code}"));
@@ -108,6 +109,24 @@ fn run_beside(args: &cli::Args, dir: &std::path::Path, pid: u32, log: &mut dyn F
     // With the host's two events the guard confirms to the host that it is armed and hears when the host restored cleanly.
     let mut link = args.link.as_ref().map(|(r, d)| RealLink::new(r, d));
     beside::run_beside_linked(&mut sys, link.as_mut().map(|l| l as &mut dyn HostLink), pid, log)
+}
+
+fn run_restore_taskbar(dir: &std::path::Path, log: &mut dyn FnMut(&str)) -> i32 {
+    log("restore-taskbar: sweeping all Explorer taskbar windows visible");
+    let _ = rf_shellguard::win::tbwin::sweep_show_all();
+    let mut store = FsStore { path: statefile::path_in(dir) };
+    let mut f = store.load();
+    let mut workarea = RealWorkAreas;
+    if f.pending_restore() {
+        if let Err(e) = workarea.restore(&f.original_work_areas()) {
+            log(&format!("restore-taskbar: work areas restore warning: {e}"));
+        }
+        f.set_pending_restore(false);
+        f.clear_hidden_taskbar();
+        let _ = store.save(&f);
+    }
+    log("restore-taskbar: done");
+    0
 }
 
 fn run_shell(args: &cli::Args, dir: &std::path::Path, log: &mut dyn FnMut(&str)) -> i32 {

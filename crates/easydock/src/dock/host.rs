@@ -2939,8 +2939,8 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     if was_on.is_some_and(|was_on| switch_stops(was_on, fresh.dock_enabled)) {
         log::info!("dock: the switch is off in the settings file; stopping");
         crate::shell::exits::log_exit(crate::shell::exits::Exit::SwitchOff, "");
-        crate::shell::taskbar_hide::release_autohide_now();
         shutdown(cx);
+        crate::shell::taskbar_hide::release_autohide_now();
         return;
     }
     let mut fresh = fresh;
@@ -3511,14 +3511,14 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                         }
                         crate::shell::exits::log_exit(crate::shell::exits::Exit::RestartMessage, "");
                         RESTART.store(true, std::sync::atomic::Ordering::Relaxed);
-                        crate::shell::taskbar_hide::release_autohide_now();
                         cx.update(shutdown);
+                        crate::shell::taskbar_hide::release_autohide_now();
                         break;
                     }
                     Command::Stop => {
                         crate::shell::exits::log_exit(crate::shell::exits::Exit::StopMessage, "");
-                        crate::shell::taskbar_hide::release_autohide_now();
                         cx.update(shutdown);
+                        crate::shell::taskbar_hide::release_autohide_now();
                         break;
                     }
                     Command::Reload => cx.update(reload),
@@ -3622,6 +3622,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         if super::panel::only_panels_left(cx) {
             crate::shell::exits::log_exit(crate::shell::exits::Exit::IslandsClosed, "");
             shutdown(cx);
+            crate::shell::taskbar_hide::release_autohide_now();
         }
     })
     .detach();

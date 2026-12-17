@@ -128,7 +128,7 @@ pub struct DockSystem {
 }
 
 /// How long dropping waits for the window thread to take the band back and end.
-const END_WAIT: Duration = Duration::from_secs(3);
+const END_WAIT: Duration = Duration::from_secs(5);
 
 /// The band the host took out of the work area ITSELF, with no shell to ask (see `shellhost/workarea.rs`). The islands float inside it
 /// just like inside a granted band, so [`DockSystem::placement_area`] puts it back the same way. `None`: there is none.

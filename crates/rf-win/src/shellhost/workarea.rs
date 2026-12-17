@@ -149,12 +149,14 @@ impl WorkAreaKeeper {
                 }
             }
             None => {
-                let Some(back) = self.before.take() else { return Done::Nothing };
-                self.applied = None;
+                let Some(back) = self.before else { return Done::Nothing };
                 if setter.set(back) {
+                    self.before = None;
+                    self.applied = None;
                     self.last_held = None;
                     Done::Restored(back)
                 } else {
+                    // Keep `before`/`applied` intact so a subsequent call can retry.
                     self.last_held = Some(Held::Refused);
                     Done::Nothing
                 }
