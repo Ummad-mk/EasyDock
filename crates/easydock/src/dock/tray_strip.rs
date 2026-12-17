@@ -458,7 +458,14 @@ fn glass_and_unit(cx: &App) -> Option<(Rect, f32)> {
     let mut glass = host::current_glass_rect_on(host::MonId::HOME, Kind::Right, cx)?;
     let unit = host::side_unit_on(host::MonId::HOME, cx)?;
     if host::split_mode(cx) {
-        let left_px = (host::split_top_left_width(host::MonId::HOME, cx) * unit).round() as i32;
+        // In split mode, `unified_left` (`split_top_left_width`) and the System Monitor button
+        // (`BUTTON + RIGHT_GAP`) sit immediately before the tray strip without an extra leading
+        // `SIDE_PAD`, whereas `ts::cell_rect` and `ts::chevron_rect` add `ts::SIDE_PAD` to `glass.left`.
+        let offset = host::split_top_left_width(host::MonId::HOME, cx)
+            + super::plan::BUTTON
+            + super::plan::RIGHT_GAP
+            - ts::SIDE_PAD;
+        let left_px = (offset * unit).round() as i32;
         glass.left = (glass.left + left_px).min(glass.right);
     }
     Some((glass, unit))
