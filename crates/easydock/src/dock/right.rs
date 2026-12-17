@@ -1031,16 +1031,12 @@ impl Render for RightIsland {
         let top_pill = super::host::top_pill_anim(mon, cx);
         let top_compact = super::host::top_pill_compact(mon, cx);
         if let Some((top_open, anim)) = top_pill
-            && anim <= if top_open { 0.16 } else { 0.24 }
+            && anim <= super::split_motion::top_pill_idle_cutoff(top_open)
         {
-            let smooth = |x: f32| {
-                let u = x.clamp(0.0, 1.0);
-                u * u * (3.0 - 2.0 * u)
-            };
-            let idle_cutoff = if top_open { 0.16 } else { 0.24 };
-            let idle_alpha = smooth((idle_cutoff - anim) / idle_cutoff);
-            let clock_alpha = idle_alpha * (1.0 - smooth((top_compact - 0.08) / 0.42));
-            let grip_alpha = idle_alpha * smooth((top_compact - 0.35) / 0.45);
+            let idle_cutoff = super::split_motion::top_pill_idle_cutoff(top_open);
+            let idle_alpha = super::split_motion::smoothstep((idle_cutoff - anim) / idle_cutoff);
+            let clock_alpha = idle_alpha * (1.0 - super::split_motion::smoothstep((top_compact - 0.08) / 0.42));
+            let grip_alpha = idle_alpha * super::split_motion::smoothstep((top_compact - 0.35) / 0.45);
             let tp = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_top_pill).unwrap_or_default();
             let dark = pal.mix < 0.5;
             let rim: Hsla = if dark { gpui_kit::rgba(0xFFFFFF42) } else { gpui_kit::rgba(0x0000002C) }.into();
@@ -1248,15 +1244,7 @@ impl Render for RightIsland {
                         .bg(pal.separator().hsla()),
                 )
         });
-        let row_opacity = top_pill.map_or(1.0, |(open, a)| {
-            // Choreographed Apple HIG opacity: fade in after decor leads on expand; clear out early on collapse.
-            let u = if open {
-                ((a - 0.20) / 0.65).clamp(0.0, 1.0)
-            } else {
-                ((a - 0.32) / 0.60).clamp(0.0, 1.0)
-            };
-            u * u * (3.0 - 2.0 * u)
-        });
+        let row_opacity = top_pill.map_or(1.0, |(open, a)| super::split_motion::top_pill_content_opacity(a, open));
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));

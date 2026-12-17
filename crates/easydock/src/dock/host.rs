@@ -368,40 +368,20 @@ struct Dock {
     edge_open: bool,
     edge_hover_since: Option<Instant>,
     edge_leave_since: Option<Instant>,
-    /// Smooth 0.0 (collapsed handle) -> 1.0 (expanded Edge Panel) spring state.
-    edge_anim: f32,
-    edge_vel: f32,
-    edge_from: f32,
-    edge_to: f32,
-    edge_started_ms: u64,
-    edge_settle_ms: u32,
-    edge_spring_ms: f32,
-    edge_anim_gen: u32,
+    /// Smooth 0.0 (collapsed handle) -> 1.0 (expanded Edge Panel) spring track.
+    edge_spring: super::split_motion::SpringTrack,
     /// Split mode (`EdgeAndTopPill`): whether the Top-Center Pill is expanded to show Search + Tools (true) or idle (false).
     top_pill_open: bool,
     top_hover_since: Option<Instant>,
     top_leave_since: Option<Instant>,
-    /// Smooth 0.0 (idle) -> 1.0 (expanded) spring state for the unified Top-Center Pill.
-    top_anim: f32,
-    top_vel: f32,
-    top_from: f32,
-    top_to: f32,
-    top_started_ms: u64,
-    top_settle_ms: u32,
-    top_spring_ms: f32,
-    top_anim_gen: u32,
+    /// Smooth 0.0 (idle) -> 1.0 (expanded) spring track for the unified Top-Center Pill.
+    top_spring: super::split_motion::SpringTrack,
     /// Whether any visible app window is currently maximized on this monitor (Adaptive Top Pill mode).
     top_has_max: bool,
     /// Last hit-test region given to the right (top-pill) window so split animations deduplicate SetWindowRgn calls.
     right_region: Option<Vec<hit::Part>>,
-    /// Smooth 0.0 (Clock Pill) -> 1.0 (Slim Edge Strip) idle morph state for the Top-Center Pill.
-    top_compact: f32,
-    top_compact_vel: f32,
-    top_compact_from: f32,
-    top_compact_to: f32,
-    top_compact_started_ms: u64,
-    top_compact_settle_ms: u32,
-    top_compact_gen: u32,
+    /// Smooth 0.0 (Clock Pill) -> 1.0 (Slim Edge Strip) idle morph spring track for the Top-Center Pill.
+    compact_spring: super::split_motion::SpringTrack,
     top_last_max_check_ms: u64,
 }
 
@@ -490,7 +470,7 @@ impl Host {
         let size = fitted_factor(self.prefs.size, &mon, self.prefs.position);
         let side_size = fitted_side_factor(&self.prefs, &mon);
         if self.prefs.split_mode() {
-            Some(geo_for_split(&mon, dock.widths, size, side_size, &self.prefs, dock.edge_anim, dock.top_anim, dock.top_compact))
+            Some(geo_for_split(&mon, dock.widths, size, side_size, &self.prefs, dock.edge_spring.value, dock.top_spring.value, dock.compact_spring.value))
         } else {
             Some(geo_for(&mon, area, dock.widths, size, side_size, self.prefs.side_tall, self.prefs.apps_left, self.prefs.position))
         }
@@ -693,11 +673,11 @@ pub fn middle_vertical(cx: &App) -> bool {
 }
 
 pub fn edge_panel_collapsed(mon: MonId, cx: &App) -> bool {
-    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.edge_anim <= 0.0))
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.edge_spring.value <= 0.0))
 }
 
 pub fn edge_panel_closing(mon: MonId, cx: &App) -> bool {
-    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.edge_open && d.edge_anim > 0.0))
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| !d.edge_open && d.edge_spring.value > 0.0))
 }
 
 pub fn edge_panel_open(mon: MonId, cx: &App) -> bool {
@@ -709,7 +689,7 @@ pub fn edge_panel_anim(mon: MonId, cx: &App) -> Option<f32> {
     if !h.prefs.split_mode() {
         return None;
     }
-    h.dock(mon).map(|d| d.edge_anim)
+    h.dock(mon).map(|d| d.edge_spring.value)
 }
 
 /// Fast per-frame update for the split-mode Edge Panel or Top Pill inside its stable expanded swapchain window.
@@ -757,109 +737,31 @@ fn apply_split_frame(mon: MonId, target_kind: Kind, cx: &mut App) {
     }
 }
 
-/// Critically damped Apple HIG spring timings: deliberate entrance, crisper underplayed exit.
-const SPLIT_EXPAND_SPRING_MS: f32 = 380.0;
-const SPLIT_COLLAPSE_SPRING_MS: f32 = 280.0;
-const SPLIT_MORPH_SPRING_MS: f32 = 320.0;
-const SPLIT_SETTLE_EPS: f32 = 0.0008;
-
-fn split_spring_state(from: f32, to: f32, vel: f32, started_ms: u64, settle_ms: u32, spring_ms: f32, now_ms: u64) -> (f32, f32, bool) {
-    let elapsed = now_ms.saturating_sub(started_ms);
-    if settle_ms == 0 || elapsed >= u64::from(settle_ms) {
-        return (to, 0.0, true);
-    }
-    let spring = rf_win::dock::spring::Spring::smooth(spring_ms.max(120.0));
-    let (err, v) = spring.at(from - to, vel, elapsed as f32);
-    ((to + err).clamp(0.0, 1.0), v, false)
-}
-
 fn animate_split_spring(mon: MonId, target_kind: Kind, open: bool, cx: &mut App) {
     let animations_on = crate::settings::animations();
     let now = backdrop::now_ms();
     let Some(host) = host_mut(cx) else { return };
-    let Some(dock) = host.dock_mut(mon) else { return };
     let to = if open { 1.0 } else { 0.0 };
-    let spring_ms = if open { SPLIT_EXPAND_SPRING_MS } else { SPLIT_COLLAPSE_SPRING_MS };
-    let (anim_val, anim_gen, needs_swapchain_grow) = if target_kind == Kind::Middle {
-        dock.edge_anim_gen = dock.edge_anim_gen.wrapping_add(1);
-        let (cur_x, cur_v, _) = split_spring_state(dock.edge_from, dock.edge_to, dock.edge_vel, dock.edge_started_ms, dock.edge_settle_ms, dock.edge_spring_ms, now);
-        if !animations_on || (cur_x - to).abs() < 0.002 && cur_v.abs() < 0.0005 {
-            dock.edge_anim = to;
-            dock.edge_from = to;
-            dock.edge_to = to;
-            dock.edge_vel = 0.0;
-            dock.edge_settle_ms = 0;
-            dock.edge_spring_ms = spring_ms;
-            dock.edge_started_ms = now;
-            request_layout(cx);
-            return;
-        }
-        let grow = open && cur_x <= 0.0;
-        let spring = rf_win::dock::spring::Spring::smooth(spring_ms);
-        dock.edge_from = cur_x;
-        dock.edge_to = to;
-        dock.edge_vel = cur_v;
-        dock.edge_started_ms = now;
-        dock.edge_spring_ms = spring_ms;
-        dock.edge_settle_ms = spring.settle_ms(cur_x - to, cur_v, SPLIT_SETTLE_EPS).ceil().min(2000.0) as u32;
-        if grow {
-            dock.edge_anim = 0.001;
-        }
-        (dock.edge_anim, dock.edge_anim_gen, grow)
-    } else {
-        dock.top_anim_gen = dock.top_anim_gen.wrapping_add(1);
-        let (cur_x, cur_v, _) = split_spring_state(dock.top_from, dock.top_to, dock.top_vel, dock.top_started_ms, dock.top_settle_ms, dock.top_spring_ms, now);
-        if !animations_on || (cur_x - to).abs() < 0.002 && cur_v.abs() < 0.0005 {
-            dock.top_anim = to;
-            dock.top_from = to;
-            dock.top_to = to;
-            dock.top_vel = 0.0;
-            dock.top_settle_ms = 0;
-            dock.top_spring_ms = spring_ms;
-            dock.top_started_ms = now;
-            request_layout(cx);
-            return;
-        }
-        let grow = open && cur_x <= 0.0;
-        let spring = rf_win::dock::spring::Spring::smooth(spring_ms);
-        dock.top_from = cur_x;
-        dock.top_to = to;
-        dock.top_vel = cur_v;
-        dock.top_started_ms = now;
-        dock.top_spring_ms = spring_ms;
-        dock.top_settle_ms = spring.settle_ms(cur_x - to, cur_v, SPLIT_SETTLE_EPS).ceil().min(2000.0) as u32;
-        if grow {
-            dock.top_anim = 0.001;
-        }
-        (dock.top_anim, dock.top_anim_gen, grow)
-    };
-    let _ = anim_val;
+    let duration_ms = if open { super::split_motion::DEFAULT_EXPAND_MS } else { super::split_motion::DEFAULT_COLLAPSE_MS };
+    let Some(dock) = host.dock_mut(mon) else { return };
+    let track = if target_kind == Kind::Middle { &mut dock.edge_spring } else { &mut dock.top_spring };
+    let (anim_gen, needs_anim, needs_swapchain_grow) = track.retarget(to, duration_ms, 0.0, animations_on, now);
+    if !needs_anim {
+        request_layout(cx);
+        return;
+    }
     if needs_swapchain_grow {
         request_layout(cx);
     }
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(Duration::from_millis(8)).await;
+            cx.background_executor().timer(Duration::from_millis(7)).await;
             let keep_going = cx.update(|cx| {
                 let t = backdrop::now_ms();
                 let Some(host) = host_mut(cx) else { return false };
                 let Some(d) = host.dock_mut(mon) else { return false };
-                let (next_val, done) = if target_kind == Kind::Middle {
-                    if d.edge_anim_gen != anim_gen {
-                        return false;
-                    }
-                    let (x, _, settled) = split_spring_state(d.edge_from, d.edge_to, d.edge_vel, d.edge_started_ms, d.edge_settle_ms, d.edge_spring_ms, t);
-                    d.edge_anim = if settled { d.edge_to } else { x };
-                    (d.edge_anim, settled)
-                } else {
-                    if d.top_anim_gen != anim_gen {
-                        return false;
-                    }
-                    let (x, _, settled) = split_spring_state(d.top_from, d.top_to, d.top_vel, d.top_started_ms, d.top_settle_ms, d.top_spring_ms, t);
-                    d.top_anim = if settled { d.top_to } else { x };
-                    (d.top_anim, settled)
-                };
-                let _ = next_val;
+                let tr = if target_kind == Kind::Middle { &mut d.edge_spring } else { &mut d.top_spring };
+                let Some(done) = tr.tick(anim_gen, t) else { return false };
                 if done {
                     request_layout(cx);
                 } else {
@@ -880,7 +782,7 @@ fn animate_edge_panel(mon: MonId, open: bool, cx: &mut App) {
 }
 
 pub fn top_pill_collapsed(mon: MonId, cx: &App) -> bool {
-    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.top_anim < 0.35))
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.top_spring.value < 0.35))
 }
 
 pub fn top_pill_anim(mon: MonId, cx: &App) -> Option<(bool, f32)> {
@@ -889,11 +791,11 @@ pub fn top_pill_anim(mon: MonId, cx: &App) -> Option<(bool, f32)> {
         return None;
     }
     let d = h.dock(mon)?;
-    Some((d.top_pill_open, d.top_anim))
+    Some((d.top_pill_open, d.top_spring.value))
 }
 
 pub fn top_pill_compact(mon: MonId, cx: &App) -> f32 {
-    cx.try_global::<Host>().and_then(|h| h.dock(mon)).map_or(0.0, |d| d.top_compact)
+    cx.try_global::<Host>().and_then(|h| h.dock(mon)).map_or(0.0, |d| d.compact_spring.value)
 }
 
 fn animate_top_compact(mon: MonId, to: f32, cx: &mut App) {
@@ -902,62 +804,29 @@ fn animate_top_compact(mon: MonId, to: f32, cx: &mut App) {
     let now = backdrop::now_ms();
     let Some(host) = host_mut(cx) else { return };
     let Some(dock) = host.dock_mut(mon) else { return };
-    dock.top_compact_gen = dock.top_compact_gen.wrapping_add(1);
-    let anim_gen = dock.top_compact_gen;
-    let (cur_x, cur_v, _) = split_spring_state(
-        dock.top_compact_from,
-        dock.top_compact_to,
-        dock.top_compact_vel,
-        dock.top_compact_started_ms,
-        dock.top_compact_settle_ms,
-        SPLIT_MORPH_SPRING_MS,
-        now,
-    );
-    if !animations_on || (cur_x - to).abs() < 0.002 && cur_v.abs() < 0.0005 {
-        dock.top_compact = to;
-        dock.top_compact_from = to;
-        dock.top_compact_to = to;
-        dock.top_compact_vel = 0.0;
-        dock.top_compact_settle_ms = 0;
-        dock.top_compact_started_ms = now;
+    let (cur_x, _, _) = dock.compact_spring.sample(now);
+    let grow_bounds = to < cur_x && (cur_x >= 0.999 || cur_x <= 0.001);
+    let (anim_gen, needs_anim, _) = dock.compact_spring.retarget(to, super::split_motion::DEFAULT_MORPH_MS, 0.0, animations_on, now);
+    if !needs_anim {
         request_layout(cx);
         return;
     }
-    let grow_bounds = to < cur_x && (cur_x >= 0.999 || cur_x <= 0.001);
-    let spring = rf_win::dock::spring::Spring::smooth(SPLIT_MORPH_SPRING_MS);
-    dock.top_compact_from = cur_x;
-    dock.top_compact_to = to;
-    dock.top_compact_vel = cur_v;
-    dock.top_compact_started_ms = now;
-    dock.top_compact_settle_ms = spring.settle_ms(cur_x - to, cur_v, SPLIT_SETTLE_EPS).ceil().min(2000.0) as u32;
-    if to < 1.0 && dock.top_compact >= 1.0 {
-        dock.top_compact = 0.998;
-    } else if to > 0.0 && dock.top_compact <= 0.0 {
-        dock.top_compact = 0.002;
+    if to < 1.0 && dock.compact_spring.value >= 1.0 {
+        dock.compact_spring.value = 0.998;
+    } else if to > 0.0 && dock.compact_spring.value <= 0.0 {
+        dock.compact_spring.value = 0.002;
     }
     if grow_bounds {
         request_layout(cx);
     }
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(Duration::from_millis(8)).await;
+            cx.background_executor().timer(Duration::from_millis(7)).await;
             let keep_going = cx.update(|cx| {
                 let t = backdrop::now_ms();
                 let Some(host) = host_mut(cx) else { return false };
                 let Some(d) = host.dock_mut(mon) else { return false };
-                if d.top_compact_gen != anim_gen {
-                    return false;
-                }
-                let (x, _, settled) = split_spring_state(
-                    d.top_compact_from,
-                    d.top_compact_to,
-                    d.top_compact_vel,
-                    d.top_compact_started_ms,
-                    d.top_compact_settle_ms,
-                    SPLIT_MORPH_SPRING_MS,
-                    t,
-                );
-                d.top_compact = if settled { d.top_compact_to } else { x };
+                let Some(settled) = d.compact_spring.tick(anim_gen, t) else { return false };
                 if settled {
                     request_layout(cx);
                 } else {
@@ -985,15 +854,9 @@ pub fn snap_top_pill_open(mon: MonId, cx: &mut App) {
             return None;
         }
         let d = h.dock_mut(mon)?;
-        d.top_anim_gen = d.top_anim_gen.wrapping_add(1);
-        let was = d.top_pill_open && (d.top_anim - 1.0).abs() < 0.01;
+        let was = d.top_pill_open && (d.top_spring.value - 1.0).abs() < 0.01;
         d.top_pill_open = true;
-        d.top_anim = 1.0;
-        d.top_from = 1.0;
-        d.top_to = 1.0;
-        d.top_vel = 0.0;
-        d.top_started_ms = now;
-        d.top_settle_ms = 0;
+        d.top_spring.snap(1.0, now);
         d.top_hover_since = None;
         d.top_leave_since = None;
         Some(!was)
@@ -2114,34 +1977,14 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         edge_open: false,
         edge_hover_since: None,
         edge_leave_since: None,
-        edge_anim: 0.0,
-        edge_vel: 0.0,
-        edge_from: 0.0,
-        edge_to: 0.0,
-        edge_started_ms: 0,
-        edge_settle_ms: 0,
-        edge_spring_ms: SPLIT_EXPAND_SPRING_MS,
-        edge_anim_gen: 0,
+        edge_spring: super::split_motion::SpringTrack::settled(0.0),
         top_pill_open: false,
         top_hover_since: None,
         top_leave_since: None,
-        top_anim: 0.0,
-        top_vel: 0.0,
-        top_from: 0.0,
-        top_to: 0.0,
-        top_started_ms: 0,
-        top_settle_ms: 0,
-        top_spring_ms: SPLIT_EXPAND_SPRING_MS,
-        top_anim_gen: 0,
+        top_spring: super::split_motion::SpringTrack::settled(0.0),
         top_has_max,
         right_region: None,
-        top_compact,
-        top_compact_vel: 0.0,
-        top_compact_from: top_compact,
-        top_compact_to: top_compact,
-        top_compact_started_ms: 0,
-        top_compact_settle_ms: 0,
-        top_compact_gen: 0,
+        compact_spring: super::split_motion::SpringTrack::settled(top_compact),
         top_last_max_check_ms: backdrop::now_ms(),
     };
     dock.content = host.content_of(&dock);
@@ -2606,7 +2449,7 @@ fn split_hover_step(cx: &mut App) -> bool {
         let Some(geo) = geo else { continue };
         let is_active = id == active;
 
-        if !d.top_pill_open && d.top_anim <= 0.001 {
+        if !d.top_pill_open && d.top_spring.value <= 0.001 {
             if tp.idle_style == crate::settings::TopPillIdleStyle::Adaptive
                 && now_ms.saturating_sub(d.top_last_max_check_ms) >= 220
             {
@@ -2615,13 +2458,13 @@ fn split_hover_step(cx: &mut App) -> bool {
                 if has_max != d.top_has_max {
                     d.top_has_max = has_max;
                     let wanted = split_compact_target(tp.idle_style, has_max);
-                    if (d.top_compact_to - wanted).abs() > 0.01 {
+                    if (d.compact_spring.to - wanted).abs() > 0.01 {
                         compact_vis.push((id, wanted));
                     }
                 }
             } else if tp.idle_style != crate::settings::TopPillIdleStyle::Adaptive {
                 let wanted = split_compact_target(tp.idle_style, d.top_has_max);
-                if (d.top_compact_to - wanted).abs() > 0.01 {
+                if (d.compact_spring.to - wanted).abs() > 0.01 {
                     compact_vis.push((id, wanted));
                 }
             }
@@ -2662,7 +2505,7 @@ fn split_hover_step(cx: &mut App) -> bool {
         }
 
         // 2. Unified Top-Center Pill (Kind::Right): test against the adaptive compact idle rect while closed, and expanded pill while open.
-        let (idle_w, idle_h) = split_top_idle_dims(tp, d.top_compact);
+        let (idle_w, idle_h) = split_top_idle_dims(tp, d.compact_spring.value);
         let rg = if d.top_pill_open {
             geo.glass(Kind::Right)
         } else {
@@ -2996,7 +2839,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
                 .iter()
                 .filter_map(|d| {
                     let wanted = split_compact_target(new.top_pill.idle_style, d.top_has_max);
-                    ((d.top_compact_to - wanted).abs() > 0.01).then_some((d.id, wanted))
+                    ((d.compact_spring.to - wanted).abs() > 0.01).then_some((d.id, wanted))
                 })
                 .collect()
         })
@@ -3329,34 +3172,14 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         edge_open: false,
         edge_hover_since: None,
         edge_leave_since: None,
-        edge_anim: 0.0,
-        edge_vel: 0.0,
-        edge_from: 0.0,
-        edge_to: 0.0,
-        edge_started_ms: 0,
-        edge_settle_ms: 0,
-        edge_spring_ms: SPLIT_EXPAND_SPRING_MS,
-        edge_anim_gen: 0,
+        edge_spring: super::split_motion::SpringTrack::settled(0.0),
         top_pill_open: false,
         top_hover_since: None,
         top_leave_since: None,
-        top_anim: 0.0,
-        top_vel: 0.0,
-        top_from: 0.0,
-        top_to: 0.0,
-        top_started_ms: 0,
-        top_settle_ms: 0,
-        top_spring_ms: SPLIT_EXPAND_SPRING_MS,
-        top_anim_gen: 0,
+        top_spring: super::split_motion::SpringTrack::settled(0.0),
         top_has_max: initial_has_max,
         right_region: None,
-        top_compact: initial_compact,
-        top_compact_vel: 0.0,
-        top_compact_from: initial_compact,
-        top_compact_to: initial_compact,
-        top_compact_started_ms: 0,
-        top_compact_settle_ms: 0,
-        top_compact_gen: 0,
+        compact_spring: super::split_motion::SpringTrack::settled(initial_compact),
         top_last_max_check_ms: backdrop::now_ms(),
     };
     let (city, locate) = (prefs.city.clone(), prefs.location);
