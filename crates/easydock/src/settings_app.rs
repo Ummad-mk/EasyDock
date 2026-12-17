@@ -643,7 +643,7 @@ fn build_category(
                 ),
                 card(p, L::Clock, "Show Clock in Idle Pill", Some("Display compact time inside the unhovered top-center pill."), sw("sa-idle-clock", p, tp.show_clock_in_idle, |st, v| st.dock_top_pill.show_clock_in_idle = v)),
                 card(p, L::Bell, "Show Notification Dot in Idle Pill", Some("Highlight unread notifications with a dot in the idle pill."), sw("sa-idle-dot", p, tp.show_notif_dot_in_idle, |st, v| st.dock_top_pill.show_notif_dot_in_idle = v)),
-                card(p, L::Gauge, "Show System Monitor in Idle Pill", Some("Show the live CPU/RAM/GPU/Disk icon inside the medium idle Clock Pill (hover for pie charts)."), sw("sa-idle-sysmon", p, tp.show_sysmon_in_idle, |st, v| st.dock_top_pill.show_sysmon_in_idle = v)),
+                card(p, L::Gauge, "Show EasyStats Menus in Idle Pill", Some("Show the EasyStats Menus icon inside the medium idle Clock Pill (click for CPU, Memory, Sensors & Bypass Charging)."), sw("sa-idle-sysmon", p, tp.show_sysmon_in_idle, |st, v| st.dock_top_pill.show_sysmon_in_idle = v)),
                 section(p, "SEARCH & TOOLS COMPONENTS"),
                 card(
                     p,
