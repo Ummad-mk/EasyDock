@@ -735,11 +735,10 @@ fn apply_split_frame(mon: MonId, target_kind: Kind, cx: &mut App) {
             glass.borrow_mut().set_shape(shape);
         }
         let _ = handle.update(cx, |_, window, _| window.refresh());
-    }
-    if let Some(e) = notify_entity_middle {
+    } else if let Some(e) = notify_entity_right {
         e.update(cx, |_, cx| cx.notify());
     }
-    if let Some(e) = notify_entity_right {
+    if let Some(e) = notify_entity_middle {
         e.update(cx, |_, cx| cx.notify());
     }
 }
@@ -2188,9 +2187,12 @@ const PEEK_FOR: Duration = Duration::from_millis(1500);
 /// Auto-hide: how long the pointer may be away from the dock before it goes down, unless the setting says otherwise
 /// (`Settings::dock_autohide_delay`).
 const AUTOHIDE_AFTER: Duration = Duration::from_millis(900);
-/// Auto-hide / split-mode hover polling cadence: 20ms in split mode for responsive Edge Panel & Top Pill hover.
+/// Auto-hide / split-mode hover polling cadence:
+/// - `14 ms` (~70 Hz) only when the cursor is near an edge trigger or an island is open.
+/// - `60 ms` (~16 Hz) when idle on desktop, cutting idle UI-thread wakeups by ~80%.
 const AUTOHIDE_EVERY: Duration = Duration::from_millis(80);
-const SPLIT_HOVER_EVERY: Duration = Duration::from_millis(12);
+const SPLIT_HOVER_EVERY: Duration = Duration::from_millis(14);
+const SPLIT_HOVER_IDLE: Duration = Duration::from_millis(60);
 
 /// Auto-hide (Settings > Dock, issue 112): the watch runs only while the setting is on. Turned on, the docks stay up until the pointer
 /// has been away from them for [`AUTOHIDE_AFTER`]; turned off, every dock comes back up.
@@ -2221,13 +2223,14 @@ fn sync_autohide(cx: &mut App) {
             d.inside_at = Some(now);
         }
     }
-    let interval = if split { SPLIT_HOVER_EVERY } else { AUTOHIDE_EVERY };
     let task = cx.spawn(async move |cx| {
+        let mut wait = if split { SPLIT_HOVER_IDLE } else { AUTOHIDE_EVERY };
         loop {
-            cx.background_executor().timer(interval).await;
-            if !cx.update(autohide_step) {
+            cx.background_executor().timer(wait).await;
+            let Some(next) = cx.update(autohide_step) else {
                 break;
-            }
+            };
+            wait = next;
         }
     });
     if let Some(h) = host_mut(cx) {
@@ -2379,16 +2382,16 @@ fn cursor_px() -> Option<(i32, i32)> {
     Some((p.x, p.y))
 }
 
-/// One look at the pointer for auto-hide (see [`autohide_decision`]). False when the watch is to stop.
-fn autohide_step(cx: &mut App) -> bool {
-    let Some(host) = cx.try_global::<Host>() else { return false };
+/// One look at the pointer for auto-hide (see [`autohide_decision`]). `None` when the watch is to stop; otherwise the next poll wait.
+fn autohide_step(cx: &mut App) -> Option<Duration> {
+    let host = cx.try_global::<Host>()?;
     if host.prefs.split_mode() {
         return split_hover_step(cx);
     }
     if !host.prefs.autohide {
-        return false;
+        return None;
     }
-    let Some((x, y)) = cursor_px() else { return true };
+    let Some((x, y)) = cursor_px() else { return Some(AUTOHIDE_EVERY) };
     let active = host.active_dock().id;
     let busy = super::panel::is_open(cx) || super::app_menu::is_open(cx) || super::island_menu::is_open(cx);
     let for_windows = cx.try_global::<Settings>().is_some_and(|s| s.dock_autohide_windows);
@@ -2430,16 +2433,16 @@ fn autohide_step(cx: &mut App) -> bool {
     for id in changed {
         slide_tuck(id, cx);
     }
-    true
+    Some(AUTOHIDE_EVERY)
 }
 
 /// Hover-to-open / auto-collapse step for `DockLayoutMode::EdgeAndTopPill` (Edge Panel handle + Top-Center Pill).
-fn split_hover_step(cx: &mut App) -> bool {
-    let Some(host) = cx.try_global::<Host>() else { return false };
+fn split_hover_step(cx: &mut App) -> Option<Duration> {
+    let host = cx.try_global::<Host>()?;
     if !host.prefs.split_mode() {
-        return false;
+        return None;
     }
-    let Some((cx_px, cy_px)) = cursor_px() else { return true };
+    let Some((cx_px, cy_px)) = cursor_px() else { return Some(SPLIT_HOVER_IDLE) };
     let active = host.active_dock().id;
     let edge_busy = super::app_menu::is_open(cx) || super::hover_preview::is_shown(cx) || super::island_menu::is_open_on(Kind::Middle, cx);
     let top_busy = super::panel::is_open(cx) || super::island_menu::is_open_on(Kind::Right, cx) || super::island_menu::is_open_on(Kind::Left, cx);
@@ -2458,15 +2461,19 @@ fn split_hover_step(cx: &mut App) -> bool {
     let mut top_vis: Vec<(MonId, bool)> = Vec::new();
     let mut compact_vis: Vec<(MonId, f32)> = Vec::new();
 
-    let Some(h) = host_mut(cx) else { return false };
+    let Some(h) = host_mut(cx) else { return None };
+    let mut needs_fast_poll = false;
     for (id, mon_handle, mon_rect, geo) in snapshots {
         let Some(d) = h.docks.iter_mut().find(|d| d.id == id) else { continue };
         let Some(geo) = geo else { continue };
         let is_active = id == active;
+        if d.edge_open || d.top_pill_open || d.edge_spring.value > 0.0 || d.top_spring.value > 0.0 {
+            needs_fast_poll = true;
+        }
 
         if !d.top_pill_open && d.top_spring.value <= 0.001 {
             if tp.idle_style == crate::settings::TopPillIdleStyle::Adaptive
-                && now_ms.saturating_sub(d.top_last_max_check_ms) >= 220
+                && now_ms.saturating_sub(d.top_last_max_check_ms) >= 500
             {
                 d.top_last_max_check_ms = now_ms;
                 let has_max = rf_win::dock::zoomwatch::maximized_on(mon_handle);
@@ -2495,6 +2502,15 @@ fn split_hover_step(cx: &mut App) -> bool {
             let near_x = if side_left { cx_px >= mon_rect.left && cx_px <= handle_g.right + pad } else { cx_px >= handle_g.left - pad && cx_px <= mon_rect.right };
             near_x && cy_px >= handle_g.top - pad && cy_px < handle_g.bottom + pad
         };
+        let near_edge_zone = if side_left {
+            cx_px >= mon_rect.left && cx_px <= handle_g.right + 72
+        } else {
+            cx_px >= handle_g.left - 72 && cx_px <= mon_rect.right
+        } && cy_px >= handle_g.top - 72
+            && cy_px <= handle_g.bottom + 72;
+        if near_edge_zone {
+            needs_fast_poll = true;
+        }
         let edge_kept = edge_busy && is_active;
         if !d.edge_open {
             if edge_hot || edge_kept {
@@ -2531,6 +2547,9 @@ fn split_hover_step(cx: &mut App) -> bool {
         let top_min_y = mon_rect.top;
         let top_max_y = if d.top_pill_open { rg.bottom + 16 } else { (rg.bottom + 9).max(mon_rect.top + 15) };
         let top_hot = cx_px >= top_min_x && cx_px <= top_max_x && cy_px >= top_min_y && cy_px <= top_max_y;
+        if cx_px >= top_min_x - 72 && cx_px <= top_max_x + 72 && cy_px >= top_min_y && cy_px <= top_max_y + 72 {
+            needs_fast_poll = true;
+        }
         let top_kept = top_busy && is_active;
         if !d.top_pill_open {
             if top_hot || top_kept {
@@ -2565,7 +2584,7 @@ fn split_hover_step(cx: &mut App) -> bool {
     for (id, target) in compact_vis {
         animate_top_compact(id, target, cx);
     }
-    true
+    Some(if needs_fast_poll { SPLIT_HOVER_EVERY } else { SPLIT_HOVER_IDLE })
 }
 
 fn wake_glass_poll(cx: &mut App) {
@@ -3408,26 +3427,34 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     })
     .detach();
 
-    // The brightness behind each glass, four times a second: the engine measures it at its draws and keeps the last value per window;
-    // here an island only looks at it. Nothing is drawn unless an island's foreground has to turn.
+    // The brightness behind each glass: skips work when opaque or adaptive tone is off, and polls slower when split islands are collapsed.
     cx.spawn(async move |cx| {
+        let mut wait = TONE_EVERY;
         loop {
-            cx.background_executor().timer(TONE_EVERY).await;
-            let alive = cx.update(|cx| {
-                let Some(host) = cx.try_global::<Host>() else { return false };
+            cx.background_executor().timer(wait).await;
+            let next = cx.update(|cx| {
+                let host = cx.try_global::<Host>()?;
+                let adaptive = cx.try_global::<Settings>().is_none_or(|s| s.dock_adaptive_tone);
+                if host.prefs.opaque || !adaptive {
+                    return Some(Duration::from_millis(1000));
+                }
                 let now = backdrop::now_ms();
                 let mut changed = false;
                 for p in host.docks.iter().flat_map(|d| &d.placed) {
+                    if host.prefs.split_mode() && p.kind == Kind::Left {
+                        continue;
+                    }
                     changed |= p.glass.borrow_mut().poll_tone(now);
                 }
                 if changed {
                     crate::shell::cover::refresh_dock_windows(cx);
                 }
-                true
+                let idle_split = host.prefs.split_mode()
+                    && host.docks.iter().all(|d| !d.edge_open && !d.top_pill_open);
+                Some(if idle_split { Duration::from_millis(600) } else { TONE_EVERY })
             });
-            if !alive {
-                break;
-            }
+            let Some(next) = next else { break };
+            wait = next;
         }
     })
     .detach();

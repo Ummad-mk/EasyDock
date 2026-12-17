@@ -146,7 +146,6 @@ pub fn run_settings_app() {
 
         cx.set_global(Settings::load());
         settings::apply_component_theme(cx);
-        settings::prewarm_icon_pack(cx);
         theme::follow_system_accent(cx);
 
         open_window(cx);
