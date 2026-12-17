@@ -77,6 +77,8 @@ pub struct BatteryDetail {
     pub health_pct: u8,
     pub cycle_count: Option<u32>,
     pub temp_c: Option<f32>,
+    /// True only when `temp_c` came from a real hardware SMBus battery sensor (not an ACPI chassis fallback).
+    pub temp_from_hardware: bool,
     pub device_name: String,
 }
 
@@ -1203,7 +1205,16 @@ pub struct Sampler {
     perf_info: Option<PerfInfoReader>,
     pdh: Option<PdhThermal>,
     nvml: Option<NvmlSensor>,
+    /// Tiered slow-poll counter: refreshes heavy DXGI/Disk/SetupAPI/EnergyDrv every 3 ticks (~3 s).
+    slow_tick: u32,
+    cached_gpu: (u8, f32, f32, String),
+    cached_disk: (u8, f32, f32, f32),
+    cached_battery: BatteryDetail,
+    cached_conservation: ConservationState,
 }
+
+// SAFETY: Sampler holds Win32 handles/function pointers that are only ever accessed under exclusive `&mut self` (e.g. inside a Mutex).
+unsafe impl Send for Sampler {}
 
 impl Default for Sampler {
     fn default() -> Self {
@@ -1224,6 +1235,11 @@ impl Sampler {
             perf_info: PerfInfoReader::open(),
             pdh: PdhThermal::open(),
             nvml: NvmlSensor::open(),
+            slow_tick: 0,
+            cached_gpu: (0, 0.0, 0.0, String::new()),
+            cached_disk: (0, 0.0, 0.0, 0.0),
+            cached_battery: BatteryDetail::default(),
+            cached_conservation: ConservationState::default(),
         }
     }
 
@@ -1277,8 +1293,18 @@ impl Sampler {
         );
         let (ram_pct, ram_used_gb, ram_free_gb, ram_total_gb) = read_memory();
         let ram_app_gb = (ram_used_gb - perf.kernel_gb).max(0.0);
-        let (gpu_pct, gpu_used_gb, gpu_total_gb, gpu_name) = read_gpu_vram();
-        let (disk_pct, disk_used_gb, disk_free_gb, disk_total_gb) = read_disk_c();
+
+        let refresh_slow = self.slow_tick % 3 == 0;
+        self.slow_tick = self.slow_tick.wrapping_add(1);
+        if refresh_slow {
+            self.cached_gpu = read_gpu_vram();
+            self.cached_disk = read_disk_c();
+            self.cached_battery = read_battery_detail();
+            self.cached_battery.temp_from_hardware = self.cached_battery.temp_c.is_some();
+            self.cached_conservation = query_conservation();
+        }
+        let (gpu_pct, gpu_used_gb, gpu_total_gb, gpu_name) = self.cached_gpu.clone();
+        let (disk_pct, disk_used_gb, disk_free_gb, disk_total_gb) = self.cached_disk;
 
         let mut sensors = self.pdh.as_ref().map_or_else(Vec::new, PdhThermal::read_zones);
         let acpi_primary = sensors.first().map(|s| s.temp_c);
@@ -1296,10 +1322,9 @@ impl Sampler {
             sensors.push(ThermalSensor { name: "GPU Core".into(), temp_c: gt });
         }
 
-        let mut battery = read_battery_detail();
+        let mut battery = self.cached_battery.clone();
         if battery.temp_c.is_none() && battery.present {
-            // Fall back to the coolest ACPI chassis/secondary thermal zone when the SMBus battery
-            // firmware does not expose `BatteryTemperature` directly.
+            // Display-only estimate from ACPI chassis zone; `temp_from_hardware` stays `false` so Heat Guard never false-trips.
             battery.temp_c = sensors.last().map(|z| z.temp_c);
         }
         if let Some(bt) = battery.temp_c {
@@ -1307,7 +1332,7 @@ impl Sampler {
                 sensors.push(ThermalSensor { name: "Battery".into(), temp_c: bt });
             }
         }
-        let conservation = query_conservation();
+        let conservation = self.cached_conservation;
         let uptime_secs = unsafe { GetTickCount64() } / 1000;
 
         Snapshot {

@@ -141,6 +141,7 @@ pub struct SettingsAppView {
     search_query: String,
     _subs: Vec<Subscription>,
     run_at_startup: bool,
+    conservation: rf_win::dock::sysmon::ConservationState,
 }
 
 impl SettingsAppView {
@@ -153,6 +154,14 @@ impl SettingsAppView {
                 cx.notify();
             }
         });
+        cx.spawn(async move |this, cx| {
+            let cons = cx.background_executor().spawn(async { rf_win::dock::sysmon::query_conservation() }).await;
+            let _ = this.update(cx, |me, cx| {
+                me.conservation = cons;
+                cx.notify();
+            });
+        })
+        .detach();
         Self {
             category: Category::Layout,
             scroll: ScrollHandle::new(),
@@ -160,6 +169,7 @@ impl SettingsAppView {
             search_query: String::new(),
             _subs: vec![sub],
             run_at_startup: rf_win::startup::autostart::is_enabled(),
+            conservation: rf_win::dock::sysmon::ConservationState::default(),
         }
     }
 }
@@ -346,6 +356,8 @@ fn build_category(
     s: &Settings,
     run_at_startup: bool,
     on_startup_toggle: impl Fn(&mut Window, &mut App) + 'static,
+    cons: rf_win::dock::sysmon::ConservationState,
+    view: WeakEntity<SettingsAppView>,
     cx: &mut App,
 ) -> Vec<AnyElement> {
     match cat {
@@ -775,7 +787,6 @@ fn build_category(
             ]
         }
         Category::PowerStats => {
-            let cons = rf_win::dock::sysmon::query_conservation();
             let awake = rf_win::sysstatus::toggles::is_awake();
             let tp = s.dock_top_pill;
             let cons_desc = if cons.supported {
@@ -785,6 +796,8 @@ fn build_category(
             } else {
                 "Lenovo EnergyDrv driver not detected on this machine."
             };
+            let v_cons = view.clone();
+            let v_rapid = view;
             vec![
                 section(p, "EASYBATTERY — LENOVO CONSERVATION & BYPASS"),
                 card(
@@ -793,8 +806,24 @@ fn build_category(
                     "Bypass / Conservation Mode (80% Limit)",
                     Some(cons_desc),
                     switch("sa-conservation-mode", p, cons.conservation_on, move |_, cx| {
-                        let _ = rf_win::dock::sysmon::set_conservation(!cons.conservation_on);
-                        cx.refresh_windows();
+                        let target = !cons.conservation_on;
+                        let v = v_cons.clone();
+                        cx.spawn(async move |cx| {
+                            let next = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    rf_win::dock::sysmon::set_conservation(target)
+                                        .unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
+                                })
+                                .await;
+                            let _ = cx.update(|cx| {
+                                let _ = v.update(cx, |me, cx| {
+                                    me.conservation = next;
+                                    cx.notify();
+                                });
+                            });
+                        })
+                        .detach();
                     }),
                 ),
                 card(
@@ -803,8 +832,24 @@ fn build_category(
                     "Rapid Charge Mode",
                     Some("Enable Lenovo Rapid Charge for faster charging when Conservation Mode is off."),
                     switch("sa-rapid-charge", p, cons.rapid_charge_on, move |_, cx| {
-                        let _ = rf_win::dock::sysmon::set_rapid_charge(!cons.rapid_charge_on);
-                        cx.refresh_windows();
+                        let target = !cons.rapid_charge_on;
+                        let v = v_rapid.clone();
+                        cx.spawn(async move |cx| {
+                            let next = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    rf_win::dock::sysmon::set_rapid_charge(target)
+                                        .unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
+                                })
+                                .await;
+                            let _ = cx.update(|cx| {
+                                let _ = v.update(cx, |me, cx| {
+                                    me.conservation = next;
+                                    cx.notify();
+                                });
+                            });
+                        })
+                        .detach();
                     }),
                 ),
                 section(p, "EASYAWAKE & EASYSTATS MENUS"),
@@ -1089,7 +1134,7 @@ impl Render for SettingsAppView {
             Vec::new()
         };
 
-        let items = build_category(active, &p, &s, run_at_startup, on_startup_toggle, cx);
+        let items = build_category(active, &p, &s, run_at_startup, on_startup_toggle, self.conservation, cx.entity().downgrade(), cx);
 
         let mut nav_elements: Vec<AnyElement> = Vec::new();
         let mut last_group: Option<&str> = None;

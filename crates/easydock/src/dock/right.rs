@@ -110,7 +110,7 @@ const LANG_EVERY: Duration = Duration::from_millis(350);
 /// The same with one layout without an IME: only whether a second one was added.
 const LANG_IDLE: Duration = Duration::from_secs(5);
 /// The longest the worker looks without telling the island anything (the island may be gone: then the looking ends).
-const LANG_ROUND: Duration = Duration::from_secs(10);
+const LANG_ROUND: Duration = Duration::from_secs(30);
 
 impl RightIsland {
     pub fn new(glass: Rc<RefCell<IslandGlass>>, mon: MonId, lines: ClockLines, content: Content, cx: &mut Context<Self>) -> Self {

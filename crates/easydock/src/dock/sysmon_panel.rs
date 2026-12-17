@@ -112,7 +112,7 @@ struct SysMonHost {
     shown: bool,
     watch_task: Option<Task<()>>,
     poll_task: Option<Task<()>>,
-    sampler: Sampler,
+    sampler: std::sync::Arc<std::sync::Mutex<Option<Sampler>>>,
     snap: Snapshot,
     cpu_history: VecDeque<(u8, u8)>,
     heat_protection: bool,
@@ -132,7 +132,7 @@ fn host_mut(cx: &mut App) -> &mut SysMonHost {
             shown: false,
             watch_task: None,
             poll_task: None,
-            sampler: Sampler::new(),
+            sampler: std::sync::Arc::new(std::sync::Mutex::new(None)),
             snap: Snapshot::default(),
             cpu_history: VecDeque::from(vec![(0u8, 0u8); HISTORY_LEN]),
             heat_protection: true,
@@ -237,13 +237,9 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
     let Some((scale, work)) = host::home_work(cx) else { return };
     let island_glass = host::island_glass(Kind::Right, cx).unwrap_or_else(|| Rc::new(RefCell::new(IslandGlass::new())));
 
-    let mut snap = host_mut(cx).sampler.sample();
-    let (history, heat_on, heat_tripped, top_up_force, heat_note) = {
+    let (snap, history, heat_on, heat_tripped, top_up_force, heat_note, sampler_arc) = {
         let st = host_mut(cx);
-        let note = enforce_heat_protection(st, &mut snap);
-        st.snap = snap.clone();
-        push_history(&mut st.cpu_history, snap.cpu_user_pct, snap.cpu_system_pct);
-        (st.cpu_history.clone(), st.heat_protection, st.heat_tripped, st.top_up_force, note)
+        (st.snap.clone(), st.cpu_history.clone(), st.heat_protection, st.heat_tripped, st.top_up_force, None::<String>, st.sampler.clone())
     };
 
     let max_h = ((work.bottom - work.top) as f32 / scale - 20.0).max(420.0);
@@ -363,15 +359,30 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
         host_mut(cx).watch_task = Some(watch);
 
         let task = cx.spawn(async move |cx| {
+            let mut first = true;
             loop {
-                cx.background_executor().timer(REFRESH_EVERY).await;
+                if !first {
+                    cx.background_executor().timer(REFRESH_EVERY).await;
+                }
+                first = false;
+                let still_open = cx.update(|cx| cx.try_global::<SysMonHost>().is_some_and(|s| s.shown));
+                if !still_open {
+                    break;
+                }
+                let s_arc = sampler_arc.clone();
+                let mut next_snap = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut g = s_arc.lock().unwrap_or_else(|p| p.into_inner());
+                        g.get_or_insert_with(Sampler::new).sample()
+                    })
+                    .await;
                 let keep = cx.update(|cx| {
                     let Some(st) = cx.try_global::<SysMonHost>() else { return false };
                     if !st.shown {
                         return false;
                     }
                     let handle = st.handle;
-                    let mut next_snap = host_mut(cx).sampler.sample();
                     let (next_hist, heat_on, heat_tripped, top_up_force, heat_note) = {
                         let hm = host_mut(cx);
                         let note = enforce_heat_protection(hm, &mut next_snap);

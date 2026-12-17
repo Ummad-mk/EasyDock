@@ -2315,7 +2315,7 @@ const AUTOHIDE_AFTER: Duration = Duration::from_millis(900);
 /// - `60 ms` (~16 Hz) when idle on desktop, cutting idle UI-thread wakeups by ~80%.
 const AUTOHIDE_EVERY: Duration = Duration::from_millis(80);
 const SPLIT_HOVER_EVERY: Duration = Duration::from_millis(14);
-const SPLIT_HOVER_IDLE: Duration = Duration::from_millis(60);
+const SPLIT_HOVER_IDLE: Duration = Duration::from_millis(120);
 
 /// Auto-hide (Settings > Dock, issue 112): the watch runs only while the setting is on. Turned on, the docks stay up until the pointer
 /// has been away from them for [`AUTOHIDE_AFTER`]; turned off, every dock comes back up.
