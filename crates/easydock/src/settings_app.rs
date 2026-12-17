@@ -214,9 +214,9 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
     }
     let active = if s.dock_opaque {
         Surface::Solid
-    } else if s.theme == ThemePref::Acrylic {
+    } else if s.dock_theme == ThemePref::Acrylic {
         Surface::Acrylic
-    } else if s.theme == ThemePref::Translucent {
+    } else if s.dock_theme == ThemePref::Translucent {
         Surface::Translucent
     } else {
         Surface::Glass
@@ -253,24 +253,20 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
                 settings::update(cx, |st| match mode {
                     Surface::Glass => {
                         st.dock_opaque = false;
-                        st.backdrop = BackdropPref::Glass;
-                        if matches!(st.theme, ThemePref::Translucent | ThemePref::Acrylic) {
-                            st.theme = ThemePref::System;
+                        if matches!(st.dock_theme, ThemePref::Translucent | ThemePref::Acrylic | ThemePref::Black) {
+                            st.dock_theme = ThemePref::System;
                         }
                     }
                     Surface::Translucent => {
                         st.dock_opaque = false;
-                        st.backdrop = BackdropPref::Acrylic;
-                        st.theme = ThemePref::Translucent;
+                        st.dock_theme = ThemePref::Translucent;
                     }
                     Surface::Acrylic => {
                         st.dock_opaque = false;
-                        st.backdrop = BackdropPref::Acrylic;
-                        st.theme = ThemePref::Acrylic;
+                        st.dock_theme = ThemePref::Acrylic;
                     }
                     Surface::Solid => {
                         st.dock_opaque = true;
-                        st.backdrop = BackdropPref::Solid;
                     }
                 });
             })
@@ -278,8 +274,8 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
     card(
         p,
         L::Sparkles,
-        "Dock, Pill & Hub Material",
-        Some("Switch the Edge Panel, Top-Center Pill, flyouts, and EasyDock Hub together in one tap."),
+        "Dock & Pill Material",
+        Some("Switch the Edge Panel, Top-Center Pill, and flyouts without changing EasyDock Hub's own theme."),
         row.into_any_element(),
     )
 }
@@ -428,10 +424,33 @@ fn build_category(
                 card(
                     p,
                     L::Palette,
-                    "Theme",
-                    Some("Applies to Dock, Edge Panel, Top Pill, flyouts, and EasyDock Hub."),
+                    "Dock & Pill Theme",
+                    Some("Applies only to the Dock, Edge Panel, Top Pill, and flyouts (independent of EasyDock Hub)."),
                     dropdown(
-                        "sa-theme",
+                        "sa-dock-theme",
+                        p,
+                        s.dock_theme,
+                        vec![
+                            (ThemePref::System, "System".into()),
+                            (ThemePref::Light, "Light".into()),
+                            (ThemePref::Dark, "Dark".into()),
+                            (ThemePref::Black, "Black (OLED)".into()),
+                            (ThemePref::Translucent, "Translucent (No Edge Bending)".into()),
+                            (ThemePref::Acrylic, "Acrylic".into()),
+                        ],
+                        |st, v| {
+                            st.dock_theme = v;
+                            st.dock_opaque = matches!(v, ThemePref::Black);
+                        },
+                    ),
+                ),
+                card(
+                    p,
+                    L::Palette,
+                    "EasyDock Hub Theme",
+                    Some("Applies only to the EasyDock Hub settings window without changing the Dock or Top Pill."),
+                    dropdown(
+                        "sa-hub-theme",
                         p,
                         s.theme,
                         vec![
@@ -444,19 +463,11 @@ fn build_category(
                         ],
                         |st, v| {
                             st.theme = v;
-                            match v {
-                                ThemePref::Translucent | ThemePref::Acrylic => {
-                                    st.dock_opaque = false;
-                                    st.backdrop = BackdropPref::Acrylic;
-                                }
-                                ThemePref::Black => {
-                                    st.dock_opaque = true;
-                                    st.backdrop = BackdropPref::Solid;
-                                }
-                                ThemePref::System | ThemePref::Light | ThemePref::Dark => {
-                                    st.dock_opaque = false;
-                                }
-                            }
+                            st.backdrop = match v {
+                                ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
+                                ThemePref::Black => BackdropPref::Solid,
+                                ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
+                            };
                         },
                     ),
                 ),

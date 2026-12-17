@@ -291,7 +291,7 @@ impl Keys {
             corner_radius: s.dock_corner_radius,
             preview_size: s.dock_preview_size,
             desktop_live_wallpaper: s.desktop_live_wallpaper,
-            theme: s.theme,
+            theme: s.dock_theme,
             translucent_opacity_pct: (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u8,
             opaque: s.dock_opaque || s.dock_performance,
             adaptive_tone: s.dock_adaptive_tone,

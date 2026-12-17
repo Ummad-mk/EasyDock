@@ -1584,6 +1584,8 @@ pub struct Settings {
     pub dock_top_pill: TopPillSettings,
     /// Apple HIG spring speed & bounce tuning for dock expand, collapse, and hover magnification.
     pub dock_motion: MotionSettings,
+    /// Independent theme for the Dock, Edge Panel, Top Pill, and flyouts (separate from EasyDock Hub's `theme`).
+    pub dock_theme: ThemePref,
     /// Surface opacity for `ThemePref::Translucent` (0.15..=0.85).
     #[serde(default = "default_translucent_opacity")]
     pub translucent_opacity: f32,
@@ -2139,6 +2141,7 @@ impl Default for Settings {
             dock_edge_panel: EdgePanelSettings::default(),
             dock_top_pill: TopPillSettings::default(),
             dock_motion: MotionSettings::default(),
+            dock_theme: ThemePref::System,
             translucent_opacity: default_translucent_opacity(),
             dock_weather_city: String::new(),
             dock_weather_location: false,

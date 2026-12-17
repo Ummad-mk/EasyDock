@@ -161,7 +161,7 @@ impl Prefs {
             edge_panel: s.dock_edge_panel,
             top_pill: s.dock_top_pill,
             motion: s.dock_motion,
-            theme: s.theme,
+            theme: s.dock_theme,
             opacity_pct: (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u8,
         }
     }
@@ -2599,6 +2599,17 @@ fn wake_glass_poll(cx: &mut App) {
 /// The glass changes first and the windows are asked to paint after it, so `frame_palette` never paints the stale opposite state
 /// (PR 1423); both from a task of the message loop, as every glass call here is made (see the module docs: letting go of the glass
 /// engine and attaching it again restyle the window, and inside an update of the app GPUI could not take the messages that brings).
+fn apply_glass_refraction(s: &Settings) {
+    let flat_frosted = matches!(s.dock_theme, crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic);
+    let look = rf_win::glass::LookParams {
+        frost: s.hg_frost,
+        tint: s.hg_tint,
+        refraction: if flat_frosted { 0 } else { s.hg_refraction },
+        saturation: if flat_frosted { 45 } else { s.hg_saturation },
+    };
+    rf_win::glass::set_look(look);
+}
+
 fn apply_theme_effects(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
     let acrylic = host.prefs.theme == crate::settings::ThemePref::Acrylic;
@@ -2607,6 +2618,9 @@ fn apply_theme_effects(cx: &mut App) {
     super::look::set_acrylic(acrylic);
     super::look::set_translucent(translucent);
     super::look::set_translucent_opacity(opacity);
+    if let Some(s) = cx.try_global::<Settings>() {
+        apply_glass_refraction(s);
+    }
     let glasses: Vec<Rc<RefCell<IslandGlass>>> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| p.glass.clone())).collect();
     cx.spawn(async move |cx| {
         for g in glasses {
@@ -3123,6 +3137,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     super::look::set_acrylic(prefs.theme == crate::settings::ThemePref::Acrylic);
     super::look::set_translucent(prefs.theme == crate::settings::ThemePref::Translucent);
     super::look::set_translucent_opacity(f32::from(prefs.opacity_pct.clamp(15, 85)) / 100.0);
+    apply_glass_refraction(cx.global::<Settings>());
     super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);
     // the published calendar's events (`cal_feed.rs`): the cached copy at once, the network in the background
     super::cal_feed::sync(&cx.global::<Settings>().dock_calendar_url);
