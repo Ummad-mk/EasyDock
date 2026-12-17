@@ -3,10 +3,10 @@
 //! - Hovering any metric tile reveals live detailed hardware specs in the inspector bar
 //!   (CPU clock GHz / logical threads / processes, RAM used/free/total, GPU adapter & VRAM, Disk C: used/free/total)
 //! - Displays live CPU Temperature (°C) and GPU Temperature (°C) chips (no fan gauge)
-//! - Uses shaped glass (`PopupGlass::start_dock_panel_shaped`) + matching Win32 rounded window region
-//!   (`rf_win::dock::hit::set_region`) so there is zero rectangular transparent overhang around corners
-//! - Opened/toggled by clicking the performance icon; dismissed by clicking the icon again, clicking outside,
-//!   or clicking the header close button (0% CPU when closed).
+//! - Uses `PopupGlass::start_dock_panel` + full-window `dock_panel_fill` so its edges, corners,
+//!   and frosted glass match Control Center, Calendar, and Notifications identically
+//! - Opened/toggled by clicking the performance icon; dismissed by clicking the icon again
+//!   or clicking anywhere outside (0% CPU when closed).
 
 use std::cell::RefCell;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -17,7 +17,6 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_win::dock::hit;
 use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
 use rf_win::dock::panel as geo;
@@ -31,7 +30,6 @@ use crate::glass_watch::{self, PopupGlass};
 
 const CARD_W: f32 = 376.0;
 const CARD_H: f32 = 246.0;
-const CARD_RADIUS: f32 = 18.0;
 const CLICK_WATCH_EVERY: Duration = Duration::from_millis(45);
 const REFRESH_EVERY: Duration = Duration::from_secs(1);
 
@@ -170,7 +168,6 @@ fn show(mon: MonId, cx: &mut App) {
 
     let w_px = (CARD_W * scale).round() as i32;
     let h_px = (CARD_H * scale).round() as i32;
-    let radius_px = CARD_RADIUS * scale;
     let gap = (8.0 * scale).round() as i32;
     let center_x = glass_rect.left + glass_rect.width() / 2;
     let left = (center_x - w_px / 2).clamp(work.left + gap, (work.right - gap - w_px).max(work.left));
@@ -216,29 +213,21 @@ fn show(mon: MonId, cx: &mut App) {
         st.card_rect = target;
     }
 
-    let shape = [0.0_f32, 0.0, w_px as f32, h_px as f32];
     let _ = handle.update(cx, |v, _, cx| {
         v.island = island_glass;
         v.hovered = None;
         v.apply_snapshot(snap, !was_shown);
         if !was_shown && v.hwnd != 0 {
             v.open_spring.reset(0.0, 1.0);
-            v.glass = Some(PopupGlass::start_dock_panel_shaped(
-                v.hwnd,
-                v.island.borrow().dark(),
-                shape,
-                radius_px,
-            ));
+            v.glass = Some(PopupGlass::start_dock_panel(v.hwnd, v.island.borrow().dark()));
             v.glass_task = Some(glass_watch::watch(cx, |v: &mut SysMonView| v.glass.as_mut()));
         }
         cx.notify();
     });
 
     if hwnd != 0 {
-        let region_parts = hit::parts(shape, radius_px, &[], w_px, h_px);
         host::on_message_loop(cx, move || {
             island::place(hwnd, target);
-            hit::set_region(hwnd, &region_parts);
             island::set_visible(hwnd, true);
             island::raise(hwnd);
         });
@@ -598,11 +587,9 @@ impl Render for SysMonView {
         // Match Control Center, Calendar, and Notifications using the exact shared `dock_panel_fill`
         // and palette surface tokens so System Monitor shares the active Translucent/Acrylic/Solid theme.
         let bg = glass_watch::dock_panel_fill(dark, fallback);
-        let border = pal.separator().hsla();
         let track: Hsla = if dark { rgba(0xFFFFFF1C).into() } else { rgba(0x00000016).into() };
         let chip_bg = pal.field_fill().hsla();
         let inspector_bg = pal.field_fill().hsla();
-        let close_hover = pal.hover_fill().hsla();
         let fg = pal.text().hsla();
 
         let s = &self.snap;
@@ -715,33 +702,29 @@ impl Render for SysMonView {
             }),
         );
 
-        v_flex()
+        div()
             .id("sysmon-dialog-card")
             .size_full()
-            .p(px(13.0))
-            .gap(px(9.0))
-            .rounded(px(CARD_RADIUS))
             .bg(bg)
-            .border_1()
-            .border_color(border)
-            .opacity(open_t)
-            .mt(px(slide_y))
             .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
+                v_flex()
+                    .size_full()
+                    .p(px(13.0))
+                    .gap(px(9.0))
+                    .opacity(open_t)
+                    .mt(px(slide_y))
                     .child(
                         h_flex()
-                            .gap(px(7.0))
+                            .w_full()
                             .items_center()
-                            .child(div().w(px(7.5)).h(px(7.5)).rounded_full().bg(badge_fg))
-                            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child("System Monitor")),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(6.0))
-                            .items_center()
+                            .justify_between()
+                            .child(
+                                h_flex()
+                                    .gap(px(7.0))
+                                    .items_center()
+                                    .child(div().w(px(7.5)).h(px(7.5)).rounded_full().bg(badge_fg))
+                                    .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child("System Monitor")),
+                            )
                             .child(
                                 div()
                                     .px(px(8.0))
@@ -752,65 +735,48 @@ impl Render for SysMonView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(badge_fg)
                                     .child(sysmon::usage_level_label(peak)),
-                            )
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .flex_1()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(cpu_tile)
+                            .child(ram_tile)
+                            .child(gpu_tile)
+                            .child(disk_tile),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .h(px(28.0))
+                            .px(px(10.0))
+                            .gap(px(6.0))
+                            .rounded(px(8.0))
+                            .bg(inspector_bg)
+                            .border_1()
+                            .border_color(insp_border)
+                            .items_center()
+                            .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(insp_dot).flex_shrink_0())
                             .child(
                                 div()
-                                    .id("sysmon-close-btn")
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .rounded_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(close_hover))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation();
-                                        hide(cx);
-                                    })
-                                    .child(Icon::new(L::X).size(px(12.0)).text_color(Hsla { a: 0.78, ..fg })),
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .text_size(px(10.5))
+                                    .when(self.hovered.is_some(), |d| d.font_weight(FontWeight::MEDIUM))
+                                    .text_color(if self.hovered.is_some() { fg } else { Hsla { a: 0.72, ..fg } })
+                                    .child(insp_text),
                             ),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_1()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(cpu_tile)
-                    .child(ram_tile)
-                    .child(gpu_tile)
-                    .child(disk_tile),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .h(px(28.0))
-                    .px(px(10.0))
-                    .gap(px(6.0))
-                    .rounded(px(8.0))
-                    .bg(inspector_bg)
-                    .border_1()
-                    .border_color(insp_border)
-                    .items_center()
-                    .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(insp_dot).flex_shrink_0())
+                    )
                     .child(
-                        div()
-                            .flex_1()
-                            .overflow_hidden()
-                            .text_size(px(10.5))
-                            .when(self.hovered.is_some(), |d| d.font_weight(FontWeight::MEDIUM))
-                            .text_color(if self.hovered.is_some() { fg } else { Hsla { a: 0.72, ..fg } })
-                            .child(insp_text),
+                        h_flex()
+                            .w_full()
+                            .gap(px(8.0))
+                            .child(temp_chip("CPU Temp", s.cpu_temp_c, chip_bg, fg))
+                            .child(temp_chip("GPU Temp", s.gpu_temp_c, chip_bg, fg)),
                     ),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(px(8.0))
-                    .child(temp_chip("CPU Temp", s.cpu_temp_c, chip_bg, fg))
-                    .child(temp_chip("GPU Temp", s.gpu_temp_c, chip_bg, fg)),
             )
     }
 }
