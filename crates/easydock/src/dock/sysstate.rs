@@ -55,37 +55,34 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
     cx.set_global(SysState { audio: audio::snapshot(), network: network::snapshot(), battery, _subs: subs });
     // fallback poll every 30 s in case firmware delays updating BatteryFlag without another power event
     if laptop {
-        let right = right.clone();
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
                 let now = cx.background_executor().spawn(async { rf_win::sysstatus::power::read() }).await;
-                let changed = cx.update(|cx| {
+                let _ = cx.update(|cx| {
                     let before = cx.try_global::<SysState>().map(|s| s.battery);
                     if before != Some(now) {
+                        // Updating SysState automatically notifies RightIsland via observe_global (no duplicate notify).
                         cx.update_global::<SysState, _>(|s, _| s.battery = now);
-                        right.update(cx, |_, cx| cx.notify());
                     }
-                    before != Some(now)
                 });
-                let _ = changed;
             }
         })
         .detach();
     }
+    let _ = right;
     cx.spawn(async move |cx| {
         while let Some(ev) = rx.next().await {
             let _ = cx.update(|cx| {
                 if matches!(&ev, Event::Power(b) if cx.try_global::<SysState>().is_some_and(|s| s.battery == *b)) {
                     return;
                 }
-                // (updating the global tells whoever observes it: the islands and the control centre, while it is open)
+                // Updating the global notifies all observers (RightIsland + Control Centre) in a single pass.
                 cx.update_global::<SysState, _>(|s, _| match ev {
                     Event::Audio(a) => s.audio = Some(a),
                     Event::Network(n) => s.network = Some(n),
                     Event::Power(b) => s.battery = b,
                 });
-                right.update(cx, |_, cx| cx.notify());
             });
         }
     })

@@ -189,6 +189,11 @@ impl TaskbarVisibility for RealTaskbar {
     fn show_recorded(&mut self, rec: &HideRecord) -> Result<usize, String> {
         let live = list_taskbar_windows()?;
         let plan = tbmodel::plan_restore(rec, &live);
+        if plan.restored_count() == 0 {
+            // Explorer likely restarted while the taskbar was hidden, invalidating the recorded HWNDs.
+            // Fall back to enumerating and showing all live Explorer taskbar windows.
+            return sweep_show_all();
+        }
         show_and_verify(&plan.show)?;
         Ok(plan.restored_count())
     }

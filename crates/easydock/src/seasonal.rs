@@ -83,9 +83,9 @@ fn on_notice(arg: &str, cx: &mut App) {
     }
 }
 
-/// Whether the decorations are drawn now: the switch is on and a season holds today.
+/// Whether the seasonal snow decorations are drawn now (controlled directly by `seasonal_decor`).
 pub fn on(cx: &App) -> bool {
-    cx.try_global::<Settings>().is_some_and(|s| s.seasonal_decor) && season_now().is_some()
+    cx.try_global::<Settings>().is_some_and(|s| s.seasonal_decor)
 }
 
 // ------------------------------------------------------------------------------------------------ snow on the Dock

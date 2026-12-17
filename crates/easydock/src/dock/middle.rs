@@ -1416,22 +1416,23 @@ impl Render for MiddleIsland {
                 self.presence.leave(self.now_ms());
             }
             let ep = cx.global::<Settings>().dock_edge_panel;
-            let max_gw = ep.handle_width.clamp(4.0, 32.0);
+            let max_gw = ep.handle_width.clamp(1.0, 32.0);
             let max_gh = ep.handle_height.clamp(40.0, 960.0);
             let size = window.viewport_size();
             let (pw, ph) = (f32::from(size.width), f32::from(size.height));
             let [ml, mut mt, gw, gh] = host::glass_box_logical_on(mon, Kind::Middle, cx).unwrap_or_else(|| {
                 let [ml, mt, mr, mb] = host::insets_on(mon, Kind::Middle, cx).margins;
-                [ml, mt, (pw - ml - mr).max(3.0), (ph - mt - mb).max(20.0)]
+                [ml, mt, (pw - ml - mr).max(1.0), (ph - mt - mb).max(20.0)]
             });
-            let (gw, gh) = (gw.min(max_gw).max(3.0), gh.min(max_gh).max(20.0));
+            let (gw, gh) = (gw.min(max_gw).max(1.0), gh.min(max_gh).max(20.0));
             if ph > gh {
                 mt = mt.clamp(0.0, (ph - gh).max(0.0));
             }
             let glass_px = [ml * env.scale, mt * env.scale, gw * env.scale, gh * env.scale];
-            let r = (gw * 0.5).max(2.0);
+            let r = (gw * 0.5).max(0.5);
             let parts = hit::parts(glass_px, r * env.scale, &[], (pw * env.scale).round() as i32, (ph * env.scale).round() as i32);
-            host::set_middle_frame(mon, &self.glass, glass_px, parts, cx);
+            let visible_glass = if ep.handle_visible { glass_px } else { [0.0; 4] };
+            host::set_middle_frame(mon, &self.glass, visible_glass, parts, cx);
             let dark = pal.mix < 0.5;
             let rim = if dark { gpui_kit::rgba(0xFFFFFF42) } else { gpui_kit::rgba(0x0000002C) };
             let grip = if dark { gpui_kit::rgba(0xFFFFFFB8) } else { gpui_kit::rgba(0x18181BA8) };
@@ -1454,20 +1455,22 @@ impl Render for MiddleIsland {
                         super::island_menu::open(req, cx);
                     }
                 }))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(ml))
-                        .top(px(mt))
-                        .w(px(gw))
-                        .h(px(gh))
-                        .rounded(px(r))
-                        .when(fallback, |d| d.bg(pal.fallback_fill().hsla()).border_1().border_color(rim))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(div().w(px((gw * 0.48).clamp(2.0, 4.0))).h(px((gh * 0.48).max(16.0))).rounded_full().bg(grip)),
-                )
+                .when(ep.handle_visible, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(ml))
+                            .top(px(mt))
+                            .w(px(gw))
+                            .h(px(gh))
+                            .rounded(px(r))
+                            .when(fallback, |d| d.bg(pal.fallback_fill().hsla()).border_1().border_color(rim))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(div().w(px((gw * 0.48).clamp(1.0, 4.0))).h(px((gh * 0.48).max(16.0))).rounded_full().bg(grip)),
+                    )
+                })
                 .into_any_element();
         }
         let strength = cx.global::<Settings>().dock_magnify.strength();
@@ -1649,32 +1652,43 @@ impl Render for MiddleIsland {
         let physical_glass = mirror_left(physical(glass_px));
         let edge_anim = host::edge_panel_anim(mon, cx);
         let edge_open = host::edge_panel_open(mon, cx);
+        let ep_visible = cx.global::<Settings>().dock_edge_panel.handle_visible;
         let (physical_glass, content_opacity, handle_grip_alpha, glide_x) = match edge_anim {
             Some(ea) if ea < 1.0 => {
                 let s_t = ea.clamp(0.0, 1.0);
-                let [gx, gy, gw, gh] = if let Some(h) = host::edge_handle_box_in_window(mon, cx) {
-                    // Lerp all 4 coordinates directly from the exact collapsed handle box to the
-                    // expanded dock box so height grows/shrinks smoothly even when handle_height > dock_height.
-                    [
-                        h[0] + (physical_glass[0] - h[0]) * s_t,
-                        h[1] + (physical_glass[1] - h[1]) * s_t,
-                        h[2] + (physical_glass[2] - h[2]) * s_t,
-                        h[3] + (physical_glass[3] - h[3]) * s_t,
-                    ]
+                let [gx, gy, gw, gh] = if ep_visible {
+                    if let Some(h) = host::edge_handle_box_in_window(mon, cx) {
+                        // Lerp all 4 coordinates directly from the exact collapsed handle box to the
+                        // expanded dock box so height grows/shrinks smoothly even when handle_height > dock_height.
+                        [
+                            h[0] + (physical_glass[0] - h[0]) * s_t,
+                            h[1] + (physical_glass[1] - h[1]) * s_t,
+                            h[2] + (physical_glass[2] - h[2]) * s_t,
+                            h[3] + (physical_glass[3] - h[3]) * s_t,
+                        ]
+                    } else {
+                        let ep = cx.global::<Settings>().dock_edge_panel;
+                        let min_w = (ep.handle_width.clamp(1.0, 32.0) * env.scale).min(physical_glass[2]);
+                        let target_h = ep.handle_height.clamp(40.0, 960.0) * env.scale;
+                        let gw = min_w + (physical_glass[2] - min_w) * s_t;
+                        let gh = target_h + (physical_glass[3] - target_h) * s_t;
+                        let gx = if left_edge { physical_glass[0] } else { physical_glass[0] + physical_glass[2] - gw };
+                        let gy = (physical_glass[1] + (physical_glass[3] - gh) * 0.5).clamp(0.0, (physical_h * scale - gh).max(0.0));
+                        [gx, gy, gw, gh]
+                    }
+                } else if s_t < 0.04 {
+                    // Invisible handle mode: vanish cleanly at the end of contraction with zero flash.
+                    [0.0; 4]
                 } else {
-                    let ep = cx.global::<Settings>().dock_edge_panel;
-                    let min_w = (ep.handle_width.clamp(4.0, 32.0) * env.scale).min(physical_glass[2]);
-                    let target_h = ep.handle_height.clamp(40.0, 960.0) * env.scale;
-                    let gw = min_w + (physical_glass[2] - min_w) * s_t;
-                    let gh = target_h + (physical_glass[3] - target_h) * s_t;
+                    // Shrink smoothly toward 0 width at the screen edge without ever morphing into a visible handle pill.
+                    let gw = physical_glass[2] * s_t;
                     let gx = if left_edge { physical_glass[0] } else { physical_glass[0] + physical_glass[2] - gw };
-                    let gy = (physical_glass[1] + (physical_glass[3] - gh) * 0.5).clamp(0.0, (physical_h * scale - gh).max(0.0));
-                    [gx, gy, gw, gh]
+                    [gx, physical_glass[1], gw, physical_glass[3]]
                 };
                 (
                     [gx, gy, gw, gh],
                     super::split_motion::panel_content_opacity(ea, edge_open),
-                    super::split_motion::handle_grip_opacity(ea),
+                    if ep_visible { super::split_motion::handle_grip_opacity(ea) } else { 0.0 },
                     super::split_motion::panel_glide_offset_px(ea, left_edge),
                 )
             }

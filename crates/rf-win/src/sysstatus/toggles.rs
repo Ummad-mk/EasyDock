@@ -119,7 +119,7 @@ pub fn checked_of(active: Option<AwakeSpan>, preferred: AwakeSpan) -> AwakeSpan 
 struct Session {
     tx: Sender<()>,
     span: AwakeSpan,
-    gen: u64,
+    epoch: u64,
     until: Option<Instant>,
 }
 
@@ -170,11 +170,11 @@ pub fn activate(span: AwakeSpan) {
     }
     release();
     let (tx, rx) = channel::<()>();
-    let gen = AWAKE_GEN.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    let epoch = AWAKE_GEN.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
     let until = span.minutes().map(|m| Instant::now() + Duration::from_secs(u64::from(m) * 60));
     {
         let Ok(mut hold) = AWAKE.lock() else { return };
-        *hold = Some(Session { tx, span, gen, until });
+        *hold = Some(Session { tx, span, epoch, until });
     }
     let wait = span.minutes().map(|m| Duration::from_secs(u64::from(m) * 60));
     let spawned = std::thread::Builder::new().name("rf-awake".into()).spawn(move || unsafe {
@@ -188,7 +188,7 @@ pub fn activate(span: AwakeSpan) {
         };
         // (this thread's request only: a newer session's thread keeps its own)
         SetThreadExecutionState(ES_CONTINUOUS);
-        if expired && let Ok(mut hold) = AWAKE.lock() && hold.as_ref().is_some_and(|s| s.gen == gen) {
+        if expired && let Ok(mut hold) = AWAKE.lock() && hold.as_ref().is_some_and(|s| s.epoch == epoch) {
             *hold = None;
         }
     });

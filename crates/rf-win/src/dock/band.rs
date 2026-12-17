@@ -18,7 +18,7 @@
 //!
 //! Everything here is pure; the real calls are in `system.rs` behind [`AppBarCalls`], and the tests use a fake that models Explorer.
 
-use super::layout::{DockEdge, Rect, edge_axes};
+use super::layout::{DockEdge, Rect};
 
 /// How many times in a row `ABM_SETPOS` is sent again for a band that was granted unchanged but is not in the work area.
 pub const MAX_REASSERT: u8 = 3;
@@ -74,9 +74,30 @@ pub enum Applied {
     RegisterFailed,
 }
 
-/// Whether the work area leaves the band free: the band sits at the bottom edge, so the work area must end where it starts.
+/// Whether the work area leaves the band free at the bottom edge.
 pub fn in_effect(band: Rect, work: Rect) -> bool {
-    work.bottom <= band.top
+    in_effect_on(band, work, DockEdge::Bottom)
+}
+
+/// Whether the work area leaves the band free on `edge`.
+pub fn in_effect_on(band: Rect, work: Rect, edge: DockEdge) -> bool {
+    match edge {
+        DockEdge::Bottom => work.bottom <= band.top,
+        DockEdge::Top => work.top >= band.bottom,
+        DockEdge::Right => work.right <= band.left,
+        DockEdge::Left => work.left >= band.right,
+    }
+}
+
+/// Cuts a `thickness`-px strip on `edge` from the available rectangle returned by `ABM_QUERYPOS`.
+pub fn cut_band(area: Rect, thickness: i32, edge: DockEdge) -> Rect {
+    let t = thickness.max(1);
+    match edge {
+        DockEdge::Bottom => Rect::new(area.left, (area.bottom - t).max(area.top), area.right, area.bottom),
+        DockEdge::Top => Rect::new(area.left, area.top, area.right, (area.top + t).min(area.bottom)),
+        DockEdge::Right => Rect::new((area.right - t).max(area.left), area.top, area.right, area.bottom),
+        DockEdge::Left => Rect::new(area.left, area.top, (area.left + t).min(area.right), area.bottom),
+    }
 }
 
 #[derive(Debug, Default)]
@@ -158,14 +179,11 @@ impl Band {
             self.announced = false;
             self.reasserts = 0;
         }
-        // the whole bottom edge is asked for; the system takes away what the Windows taskbar (and any toolbar that came first) holds,
-        // then the band is cut to its thickness at the bottom of what is left
-        let mut logical = edge_axes(api.query(monitor), edge);
-        logical.top = logical.bottom - thickness;
-        let rc = edge_axes(logical, edge);
+        // Ask Explorer for the whole monitor on `edge`; it trims what other toolbars hold, then we cut our strip on `edge`.
+        let rc = cut_band(api.query(monitor), thickness, edge);
         if self.granted != Some(rc) {
             self.reasserts = 0;
-        } else if in_effect(logical, edge_axes(work, edge)) {
+        } else if in_effect_on(rc, work, edge) {
             self.reasserts = 0;
             return Applied::Unchanged;
         } else if self.reasserts >= MAX_REASSERT {
@@ -182,6 +200,7 @@ impl Band {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::layout::edge_axes;
 
     const MON: Rect = Rect::new(0, 0, 2560, 1440);
     const TASKBAR: i32 = 48;
@@ -434,5 +453,18 @@ mod tests {
         assert!(in_effect(band, Rect::new(0, 0, 2560, 1300)));
         assert!(in_effect(band, Rect::new(0, 0, 2560, 1200)));
         assert!(!in_effect(band, Rect::new(0, 0, 2560, 1392)));
+    }
+
+    #[test]
+    fn top_and_left_bands_cut_from_their_own_edges_and_check_in_effect_accurately() {
+        let top_band = cut_band(MON, 30, DockEdge::Top);
+        assert_eq!(top_band, Rect::new(0, 0, 2560, 30));
+        assert!(in_effect_on(top_band, Rect::new(0, 30, 2560, 1440), DockEdge::Top));
+        assert!(!in_effect_on(top_band, Rect::new(0, 0, 2560, 1440), DockEdge::Top));
+
+        let left_band = cut_band(MON, 64, DockEdge::Left);
+        assert_eq!(left_band, Rect::new(0, 0, 64, 1440));
+        assert!(in_effect_on(left_band, Rect::new(64, 0, 2560, 1440), DockEdge::Left));
+        assert!(!in_effect_on(left_band, Rect::new(0, 0, 2560, 1440), DockEdge::Left));
     }
 }

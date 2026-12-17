@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="assests/header.png" alt="EasyDock — Hardware-Accelerated Liquid Glass Dock & Dynamic Island for Windows" width="100%" />
+<img src="assests/EasyShell.jpeg" alt="EasyShell — Hardware-Accelerated Liquid Glass Shell, Menu Bar & EasyStats for Windows" width="100%" />
 
 <br />
 
-<img src="assests/EasyDock.png" alt="EasyDock Logo" width="96" />
+<img src="assests/EasyShell_logo.png" alt="EasyShell Logo" width="96" />
 
-# EasyDock
+# EasyShell
 
-**Reclaim your Windows desktop. Replace the cluttered bottom taskbar with a liquid-glass Edge Panel, an Apple-smooth Dynamic-Island Top Pill, and the EasyDock Hub control center — built natively in Rust.**
+**Reclaim your Windows desktop. Replace the cluttered bottom taskbar with a liquid-glass Edge Panel, a Dynamic-Island Top Pill or full-width macOS Menu Bar, EasyStats Menus, EasyBattery (Lenovo Bypass & 40°C Heat Guard), EasyAwake, and EasyShell Hub — built natively in Rust.**
 
 [![Latest Release](https://img.shields.io/github/v/release/Ummad-mk/EasyDock?style=for-the-badge&color=0078D4&label=Release)](https://github.com/Ummad-mk/EasyDock/releases/latest)
 [![Built with Rust](https://img.shields.io/badge/Built%20with-Rust-orange?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
@@ -118,6 +118,58 @@ Every system flyout anchors right below the Top Pill or beside the Edge Panel wi
       <strong>Notification Centre</strong><br /><br />
       <img src="assests/screenshots/Screenshot%202026-12-16%20013814.gif" alt="EasyDock Notification Centre flyout" height="420" /><br /><br />
       <sub>Grouped Windows app notifications with per-app icons, timestamps, and one-click clear actions.</sub>
+    </td>
+  </tr>
+</table>
+
+### 3. EasyStats Menus, EasyBattery & EasyAwake
+Built-in native Win32 telemetry (zero external crates, zero admin required) with **iStat Menus**-style CPU/Memory/Sensors views, **AlDente**-style **EasyBattery** (direct Lenovo `\\.\EnergyDrv` Bypass/Conservation Mode, Top Up force charging, 40°C Heat Guard, and curved Sankey power-flow ribbons), and one-click **EasyAwake**.
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <strong>EasyStats Menus — CPU &amp; GPU</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-17%20223335.png" alt="EasyStats Menus CPU and GPU view" /><br /><br />
+      <sub>Live User/System history chart, per-core load rings, Top 5 CPU processes, 4 GPU/Disk rings, Load average, and Uptime.</sub>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <strong>EasyStats Menus — Memory</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-17%20223329.png" alt="EasyStats Menus Memory view" /><br /><br />
+      <sub>Memory Pressure &amp; multi-segment RAM rings (App, Wired Kernel, Cached, Free), Top 5 RAM processes, Swap/Pagefile, and Disk C:.</sub>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <strong>EasyStats Menus — Sensors</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-17%20223323.png" alt="EasyStats Menus Sensors view" /><br /><br />
+      <sub>CPU &amp; GPU thermal rings, live ACPI &amp; battery temperature zones, Power (W), Voltage (V), Current (A), and CPU frequencies.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <strong>EasyBattery — Bypass &amp; 40°C Heat Guard</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-17%20223301.png" alt="EasyBattery Bypass Mode and 40C Heat Guard" /><br /><br />
+      <sub>Direct Lenovo Conservation / Bypass Mode (80% cap) without Lenovo Vantage, plus automatic 40°C Heat Protection that pauses charging when hot.</sub>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <strong>EasyBattery — Top Up Force Charging</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-17%20223315.png" alt="EasyBattery Top Up Force Charging" /><br /><br />
+      <sub>One-click <strong>Top Up</strong> disables Bypass and forces charging to 100% (overriding 40°C Heat Guard) with live wattage readout.</sub>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <strong>EasyBattery — Curved Sankey Power Flow</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-17%20223355.png" alt="EasyBattery expanded Sankey power flow" /><br /><br />
+      <sub>Click the Laptop tile (<code>3</code> badge) to expand curved glass Sankey ribbons splitting power across CPU, Display/GPU, and Other.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center" valign="top">
+      <strong>EasyBattery — Details Drawer &amp; EasyAwake Controls</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-17%20223438.png" alt="EasyBattery details drawer with Health, Cycles, Capacity, Heat Guard, and EasyAwake" width="380" /><br /><br />
+      <sub>Click the top-right Grid icon to inspect Battery Health ring, Cycle Count, Capacity (Wh), Voltage (V), Heat Guard 40°C switch, and EasyAwake switch.</sub>
+    </td>
+    <td align="center" valign="middle">
+      <strong>EasyAwake (Keep Screen Awake)</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-17%20223402.png" alt="EasyAwake glowing amber Coffee button" width="96" /><br /><br />
+      <sub>Dedicated amber-lit Coffee icon on the Top Pill &amp; macOS Menu Bar to prevent Windows display sleep with a single click.</sub>
     </td>
   </tr>
 </table>

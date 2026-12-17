@@ -31,6 +31,13 @@ use rf_win::taskbar_hide::{self, Config, TaskbarHider};
 use crate::dock::parts::{self, Part};
 use crate::settings::Settings;
 
+static HIDING_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Lock-free check (usable from worker threads) for whether EasyShell is currently hiding Explorer's taskbar.
+pub fn is_hiding_atomic() -> bool {
+    HIDING_ACTIVE.load(Ordering::Relaxed)
+}
+
 /// The dock's band as the dock last said it (`None` inside: it reserves none). `None` outside: the dock has not said yet.
 static BAND: Mutex<Option<Option<i32>>> = Mutex::new(None);
 static EDGE: Mutex<rf_win::dock::layout::DockEdge> = Mutex::new(rf_win::dock::layout::DockEdge::Bottom);
@@ -58,7 +65,7 @@ pub(super) fn other_bands() -> Vec<(String, i32)> {
 /// The dock reserves `band` px at the bottom of the primary monitor (device px), or none (`None`: `dock_reserve` is off). Costs a lock
 /// and a comparison when nothing changed and nothing is running; with the hide in force the work area follows.
 pub fn band_changed(band: Option<i32>, cx: &App) {
-    let edge = crate::dock::dock_edge(cx);
+    let edge = crate::dock::reserve_edge(cx);
     let changed = {
         let mut last = EDGE.lock().unwrap_or_else(|p| p.into_inner());
         let changed = *last != edge;
@@ -219,8 +226,14 @@ fn start(cx: &mut App) {
         let _ = std::thread::Builder::new().name("taskbar-autohide".into()).spawn(move || rf_win::taskbar_autohide::engage(&dir));
     }
     let cfg = Config { state_dir, guard_exe: taskbar_hide::guard_next_to_exe(), band_px: band.flatten(), band_known: band.is_some() };
-    match TaskbarHider::start_on(cfg, crate::dock::dock_edge(cx)) {
+    match TaskbarHider::start_on(cfg, crate::dock::reserve_edge(cx)) {
         Ok(hider) => {
+            HIDING_ACTIVE.store(true, Ordering::Relaxed);
+            let _ = std::thread::Builder::new()
+                .name("hide-minimized-bars".into())
+                .spawn(|| {
+                    let _ = rf_win::shellhost::minimized::hide_minimized_bars_while_taskbar_hidden();
+                });
             hider.set_wanted(true);
             let others = OTHER_BANDS.lock().unwrap_or_else(|p| p.into_inner()).clone();
             if !others.is_empty() {
@@ -259,6 +272,7 @@ pub fn fault(cx: &App) -> Option<taskbar_hide::Fault> {
 
 /// The setting went off: the taskbar comes back, off the interface thread.
 fn turn_off(cx: &mut App) {
+    HIDING_ACTIVE.store(false, Ordering::SeqCst);
     crate::dock::parts_status::note(Part::Taskbar, None);
     // the taskbar is coming back: Explorer's answer is the right one again
     rf_win::dock::attention::suppress_min_rect(false);
@@ -266,8 +280,9 @@ fn turn_off(cx: &mut App) {
     hider.set_wanted(false);
     let dir = state_dir();
     std::thread::spawn(move || {
+        let _ = rf_win::shellhost::minimized::restore_minimized_bars_metrics();
         hider.stop(Duration::from_secs(5));
-        // and Explorer's auto-hide goes back to the user's own value
+        // Explorer's auto-hide goes back to the user's own value AFTER the taskbar is visible.
         if let Some(dir) = dir {
             rf_win::taskbar_autohide::release(&dir);
         }
@@ -290,16 +305,42 @@ pub fn release_autohide_now() {
     }
 }
 
-/// The host is shutting down: the taskbar is shown again before anything else is torn down. Waits for the thread for three seconds
+/// The host is shutting down: the taskbar is shown again before anything else is torn down. Waits for the thread for five seconds
 /// at most; what it did not finish is the guard's to finish.
 pub fn stop(cx: &mut App) {
+    HIDING_ACTIVE.store(false, Ordering::SeqCst);
     // (also when the hide was already turned off, so that a hook left answering TRUE does not outlive the hide)
     rf_win::dock::attention::suppress_min_rect(false);
+    let _ = rf_win::shellhost::minimized::restore_minimized_bars_metrics();
     if !cx.has_global::<Hiding>() {
         return;
     }
     let Hiding { hider, .. } = cx.remove_global::<Hiding>();
-    hider.stop(Duration::from_secs(3));
+    hider.stop(Duration::from_secs(5));
+}
+
+/// Emergency taskbar recovery (callable from Hub's "Restore Windows Taskbar" button or after a hung shutdown):
+/// restores minimized-bar metrics, unhides all Explorer taskbar windows, restores saved work areas, and releases auto-hide.
+pub fn emergency_restore_now() {
+    HIDING_ACTIVE.store(false, Ordering::SeqCst);
+    let Some(dir) = state_dir() else { return };
+    let guard = taskbar_hide::guard_next_to_exe();
+    let _ = std::thread::Builder::new().name("taskbar-emergency-restore".into()).spawn(move || {
+        let _ = rf_win::shellhost::minimized::restore_minimized_bars_metrics();
+        // Run shellguard --restore-taskbar when the sidecar exists (unhides live Shell_TrayWnd + restores work areas + clears pending_restore).
+        if guard.is_file() && guard.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(taskbar_hide::GUARD_FILE)) {
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new(&guard)
+                .arg("--restore-taskbar")
+                .arg("--state-dir")
+                .arg(&dir)
+                .creation_flags(0x0800_0000)
+                .status();
+        } else {
+            let _ = rf_shellguard::win::tbwin::sweep_show_all();
+        }
+        rf_win::taskbar_autohide::release(&dir);
+    });
 }
 
 #[cfg(test)]

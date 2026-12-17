@@ -367,7 +367,7 @@ pub const TOP_PILL_DIVIDER: f32 = 16.0;
 
 /// Pure geometry for the collapsed Android-inspired Edge Panel handle on the Left or Right monitor edge.
 pub fn edge_handle_rect(monitor: Rect, side_left: bool, width: f32, height: f32, offset_y_pct: f32, scale: f32) -> Rect {
-    let w = px(width.clamp(4.0, 32.0), scale).max(2);
+    let w = px(width.clamp(1.0, 32.0), scale).max(1);
     let h = px(height.clamp(40.0, 960.0), scale).min(monitor.height().max(1)).max(1);
     let margin = px(EDGE_HANDLE_MARGIN, scale);
     let pct = offset_y_pct.clamp(0.0, 100.0) / 100.0;

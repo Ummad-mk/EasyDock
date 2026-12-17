@@ -142,6 +142,7 @@ pub fn run_dock() {
     rf_win::window::set_app_id("com.easydock.app");
     rf_win::shell::suppress_critical_error_dialogs();
     rf_win::thumbs::keep_gdiplus_alive();
+    rf_win::startup::autostart::refresh_if_enabled();
 
     let Some((_dock_guard, dock_messages)) = dock::acquire() else {
         shell::exits::log_exit(shell::exits::Exit::AnotherHost, "");

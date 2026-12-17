@@ -170,9 +170,29 @@ impl Prefs {
         self.layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill
     }
 
-    /// Whether the dock keeps windows from going under it: never while it hides itself or in split Edge+TopPill mode.
+    /// Whether the Top Pill is replaced by a full-width macOS-style Menu Bar that reserves screen space.
+    pub fn menu_bar_mode(&self) -> bool {
+        self.split_mode() && self.top_pill.menu_bar_mode
+    }
+
+    /// Whether EasyBar is using a live-glass theme (`Translucent` or `Acrylic`); solid themes detach `rf_glass` for zero overhead.
+    pub fn menu_bar_uses_glass(&self) -> bool {
+        self.menu_bar_mode()
+            && matches!(
+                self.top_pill.menu_bar_theme,
+                Some(crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic)
+            )
+    }
+
+    /// Whether `Kind::Right` should detach `rf_glass` (`plain` mode).
+    pub fn right_is_plain(&self) -> bool {
+        self.opaque || (self.menu_bar_mode() && !self.menu_bar_uses_glass())
+    }
+
+    /// Whether the dock keeps windows from going under it: never while it hides itself or in split Edge+TopPill mode
+    /// (except in macOS Menu Bar mode, which reserves the top bar strip via AppBar).
     pub fn reserves(&self) -> bool {
-        self.reserve && !self.autohide && !self.split_mode()
+        self.menu_bar_mode() || (self.reserve && !self.autohide && !self.split_mode())
     }
 }
 
@@ -371,6 +391,7 @@ struct Dock {
     edge_open: bool,
     edge_hover_since: Option<Instant>,
     edge_leave_since: Option<Instant>,
+    edge_opened_at: Option<Instant>,
     /// Smooth 0.0 (collapsed handle) -> 1.0 (expanded Edge Panel) spring track.
     edge_spring: super::split_motion::SpringTrack,
     /// Split mode (`EdgeAndTopPill`): whether the Top-Center Pill is expanded to show Search + Tools (true) or idle (false).
@@ -610,33 +631,56 @@ fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, p
     let middle_glass = if edge_anim > 0.0 { full_g } else { handle_g };
     let middle_pl = layout::Placement { window: union_pl.window, glass: middle_glass };
 
-    let left_w = split_left_section_width(prefs.search);
-    let expanded_w = left_w + layout::TOP_PILL_DIVIDER + widths.right.max(120.0);
-    let top_anim = top_anim.clamp(0.0, 1.0);
-    let top_compact = top_compact.clamp(0.0, 1.0);
-    let (idle_w, idle_h) = split_top_idle_dims(tp, top_compact);
-    let top_rect = layout::top_pill_unified_rect(mon.rect, idle_w, idle_h, expanded_w, layout::SIDE_HEIGHT, top_anim, side_unit);
-    // Keep a single stable swapchain window at the expanded pill bounds across idle, morph, and expanded
-    // states; `hit::set_region` and `glass.set_shape` clip both input and rendering strictly to `top_rect`,
-    // eliminating the 1-frame swapchain resize flicker when the Top Pill finishes contracting.
-    let max_idle_w = tp.idle_width.max(tp.edge_strip_width.clamp(48.0, 200.0));
-    let max_idle_h = tp.idle_height.max(tp.edge_strip_height.clamp(4.0, 20.0));
-    let full_top_rect = layout::top_pill_unified_rect(
-        mon.rect,
-        max_idle_w,
-        max_idle_h,
-        expanded_w.max(max_idle_w),
-        layout::SIDE_HEIGHT.max(max_idle_h),
-        1.0,
-        side_unit,
-    );
-    let full_top_pl = layout::top_pill_placement(full_top_rect, mon.rect, side_unit, shadow);
-    let top_pl = layout::Placement { window: full_top_pl.window, glass: top_rect };
+    let (top_rect, top_pl) = if prefs.menu_bar_mode() {
+        let bar_h = (MENU_BAR_HEIGHT * scale).round().max(24.0) as i32;
+        let bar_rect = Rect::from_xywh(mon.rect.left, mon.rect.top, mon.rect.width(), bar_h);
+        (bar_rect, layout::Placement { window: bar_rect, glass: bar_rect })
+    } else {
+        let left_w = split_left_section_width(prefs.search);
+        let expanded_w = left_w + layout::TOP_PILL_DIVIDER + widths.right.max(120.0);
+        let top_anim = top_anim.clamp(0.0, 1.0);
+        let top_compact = top_compact.clamp(0.0, 1.0);
+        let (idle_w, idle_h) = split_top_idle_dims(tp, top_compact);
+        let top_rect = layout::top_pill_unified_rect(mon.rect, idle_w, idle_h, expanded_w, layout::SIDE_HEIGHT, top_anim, side_unit);
+        // Keep a single stable swapchain window at the expanded pill bounds across idle, morph, and expanded
+        // states; `hit::set_region` and `glass.set_shape` clip both input and rendering strictly to `top_rect`,
+        // eliminating the 1-frame swapchain resize flicker when the Top Pill finishes contracting.
+        let max_idle_w = tp.idle_width.max(tp.edge_strip_width.clamp(48.0, 200.0));
+        let max_idle_h = tp.idle_height.max(tp.edge_strip_height.clamp(4.0, 20.0));
+        let full_top_rect = layout::top_pill_unified_rect(
+            mon.rect,
+            max_idle_w,
+            max_idle_h,
+            expanded_w.max(max_idle_w),
+            layout::SIDE_HEIGHT.max(max_idle_h),
+            1.0,
+            side_unit,
+        );
+        let full_top_pl = layout::top_pill_placement(full_top_rect, mon.rect, side_unit, shadow);
+        (top_rect, layout::Placement { window: full_top_pl.window, glass: top_rect })
+    };
 
     let islands = Islands { left: top_rect, middle: middle_glass, right: top_rect };
     let placements = Placements { left: top_pl, middle: middle_pl, right: top_pl };
     let growth_px = if edge_anim > 0.02 { layout::px(layout::MIDDLE_RESERVE, unit) } else { 0 };
     Geo { scale, unit, side_unit, islands, placements, growth_px, area_width: mon.rect.width() }
+}
+
+/// The edge that reserves screen work area: `DockEdge::Top` in macOS Menu Bar mode,
+/// otherwise the configured dock edge (`prefs.position`).
+pub fn reserve_edge(cx: &App) -> DockEdge {
+    cx.try_global::<Host>().map_or_else(
+        || {
+            cx.try_global::<Settings>().map_or(DockEdge::Bottom, |s| {
+                if s.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill && s.dock_top_pill.menu_bar_mode {
+                    DockEdge::Top
+                } else {
+                    s.dock_position.edge()
+                }
+            })
+        },
+        |h| if h.prefs.menu_bar_mode() { DockEdge::Top } else { h.prefs.position },
+    )
 }
 
 /// Whether a size slider is at work: the islands follow it but the deferred work (the band, the icons) has not been done yet.
@@ -827,14 +871,23 @@ fn animate_edge_panel(mon: MonId, open: bool, cx: &mut App) {
     animate_split_spring(mon, Kind::Middle, open, cx);
 }
 
+pub const MENU_BAR_HEIGHT: f32 = 30.0;
+
+pub fn menu_bar_mode(cx: &App) -> bool {
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.menu_bar_mode())
+}
+
 pub fn top_pill_collapsed(mon: MonId, cx: &App) -> bool {
-    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.top_spring.value < 0.35))
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && !h.prefs.menu_bar_mode() && h.dock(mon).is_some_and(|d| d.top_spring.value < 0.35))
 }
 
 pub fn top_pill_anim(mon: MonId, cx: &App) -> Option<(bool, f32)> {
     let h = cx.try_global::<Host>()?;
     if !h.prefs.split_mode() {
         return None;
+    }
+    if h.prefs.menu_bar_mode() {
+        return Some((true, 1.0));
     }
     let d = h.dock(mon)?;
     Some((d.top_pill_open, d.top_spring.value))
@@ -1278,6 +1331,11 @@ fn side_parts(pl: &Placement, unit: f32, drop: i32, edge: DockEdge) -> Vec<hit::
     hit::parts(shape, r, &[], pl.window.width(), pl.window.height())
 }
 
+fn square_parts(pl: &Placement) -> Vec<hit::Part> {
+    let shape = pl.glass_in_window();
+    hit::parts(shape, 0.0, &[], pl.window.width(), pl.window.height())
+}
+
 /// A glass rectangle (x, y, w, h) with its top `drop` px lower and its bottom where it was.
 fn lowered(glass: [f32; 4], drop: i32) -> [f32; 4] {
     let d = (drop as f32).clamp(0.0, glass[3].max(0.0));
@@ -1376,6 +1434,8 @@ pub fn request_layout(cx: &mut App) {
         let content = host.dock(id).map(|d| host.content_of(d));
         let Some(dock) = host.dock(id) else { continue };
         let Some(geo) = host.compute_geo(dock) else { continue };
+        let menu_bar = host.prefs.menu_bar_mode();
+        let right_plain = host.prefs.right_is_plain();
         if let Some(dock) = host.dock_mut(id) {
             if let Some(c) = content {
                 dock.content = c;
@@ -1386,10 +1446,22 @@ pub fn request_layout(cx: &mut App) {
             for p in &dock.placed {
                 let pl = geo.placement(p.kind);
                 let own = p.kind != Kind::Middle;
+                if p.kind == Kind::Right {
+                    let mut g = p.glass.borrow_mut();
+                    g.set_square(menu_bar);
+                    g.set_plain(right_plain);
+                }
                 if own {
                     p.glass.borrow_mut().set_shape(lowered_on_edge(pl.glass_in_window(), drop, edge));
                 }
-                jobs.push(Job { hwnd: p.hwnd, window: pl.window, parts: own.then(|| side_parts(&pl, geo.side_unit, drop, edge)) });
+                let parts = own.then(|| {
+                    if p.kind == Kind::Right && menu_bar {
+                        square_parts(&pl)
+                    } else {
+                        side_parts(&pl, geo.side_unit, drop, edge)
+                    }
+                });
+                jobs.push(Job { hwnd: p.hwnd, window: pl.window, parts });
             }
             dock.region = None;
             dock.right_region = None;
@@ -1786,6 +1858,10 @@ pub(super) fn apply_secondary_bands(cx: &mut App) {
                 .filter_map(|d| {
                     let name = d.name.clone()?;
                     let (scale, size) = host.scale_size_of(d)?;
+                    if host.prefs.menu_bar_mode() {
+                        let thickness = (MENU_BAR_HEIGHT * scale).round().max(24.0) as i32;
+                        return Some((name, thickness));
+                    }
                     let unit = rf_win::dock::size::unit(scale, size);
                     let side_unit = host.scale_side_size_of(d).map_or(unit, |(s, z)| rf_win::dock::size::unit(s, z));
                     Some((name, band_thickness_for(unit, side_unit, host.prefs.position == DockEdge::Right, super::thin::band_is_thin_on(d.id, cx))))
@@ -1821,7 +1897,12 @@ fn refresh_hide_flag(cx: &mut App) {
 fn apply_home_reserve(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
     let Some(system) = host.system.as_ref() else { return };
-    let band = if host.prefs.reserves() {
+    let band = if host.prefs.menu_bar_mode() {
+        let scale = host.area().map_or(1.0, |(m, _)| m.scale());
+        let thickness = (MENU_BAR_HEIGHT * scale).round().max(24.0) as i32;
+        system.reserve_on(Some(thickness), DockEdge::Top);
+        Some(thickness)
+    } else if host.prefs.reserves() {
         // the band is the dock's own height and margins: it follows the size (and any enlarged side islands) too
         let (unit, side_unit) = host.area().map_or((1.0, 1.0), |(m, _)| {
             (
@@ -2024,6 +2105,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         edge_open: false,
         edge_hover_since: None,
         edge_leave_since: None,
+        edge_opened_at: None,
         edge_spring: super::split_motion::SpringTrack::settled(0.0),
         top_pill_open: false,
         top_hover_since: None,
@@ -2120,13 +2202,23 @@ struct Setup {
 }
 
 fn setup_jobs(dock: &Dock, geo: &Geo) -> Vec<Setup> {
+    let is_bar = geo.islands.right.width() >= geo.area_width - 2 && geo.islands.right.top == 0;
     dock.placed
         .iter()
         .map(|p| {
             let pl = geo.placement(p.kind);
             let unit = if p.kind == Kind::Middle { geo.unit } else { geo.side_unit };
+            if p.kind == Kind::Right {
+                let mut g = p.glass.borrow_mut();
+                g.set_square(is_bar);
+            }
             p.glass.borrow_mut().set_shape(pl.glass_in_window());
-            Setup { job: Job { hwnd: p.hwnd, window: pl.window, parts: Some(rest_parts(&pl, unit)) }, glass: p.glass.clone(), unit }
+            let parts = if p.kind == Kind::Right && is_bar {
+                square_parts(&pl)
+            } else {
+                rest_parts(&pl, unit)
+            };
+            Setup { job: Job { hwnd: p.hwnd, window: pl.window, parts: Some(parts) }, glass: p.glass.clone(), unit }
         })
         .collect()
 }
@@ -2225,7 +2317,7 @@ const AUTOHIDE_AFTER: Duration = Duration::from_millis(900);
 /// - `60 ms` (~16 Hz) when idle on desktop, cutting idle UI-thread wakeups by ~80%.
 const AUTOHIDE_EVERY: Duration = Duration::from_millis(80);
 const SPLIT_HOVER_EVERY: Duration = Duration::from_millis(14);
-const SPLIT_HOVER_IDLE: Duration = Duration::from_millis(60);
+const SPLIT_HOVER_IDLE: Duration = Duration::from_millis(120);
 
 /// Auto-hide (Settings > Dock, issue 112): the watch runs only while the setting is on. Turned on, the docks stay up until the pointer
 /// has been away from them for [`AUTOHIDE_AFTER`]; turned off, every dock comes back up.
@@ -2469,6 +2561,38 @@ fn autohide_step(cx: &mut App) -> Option<Duration> {
     Some(AUTOHIDE_EVERY)
 }
 
+/// Pure hit-zone check for the Apps Edge Panel.
+/// When `edge_open` is true, unions the stable target panel rect (extended flush to the physical monitor edge)
+/// with the trigger handle rect so resting the cursor on the handle never triggers expand/collapse shivering.
+fn edge_panel_hot(
+    cx_px: i32,
+    cy_px: i32,
+    mon_rect: Rect,
+    handle_g: Rect,
+    panel_g: Rect,
+    side_left: bool,
+    edge_open: bool,
+) -> bool {
+    let h_pad = 6;
+    let on_handle_x = if side_left {
+        cx_px >= mon_rect.left && cx_px <= handle_g.right + h_pad
+    } else {
+        cx_px >= handle_g.left - h_pad && cx_px <= mon_rect.right
+    };
+    let on_handle = on_handle_x && cy_px >= handle_g.top - h_pad && cy_px < handle_g.bottom + h_pad;
+    if !edge_open {
+        return on_handle;
+    }
+    let p_pad = 16;
+    let on_panel_x = if side_left {
+        cx_px >= mon_rect.left && cx_px < panel_g.right + p_pad
+    } else {
+        cx_px >= panel_g.left - p_pad && cx_px <= mon_rect.right
+    };
+    let on_panel = on_panel_x && cy_px >= panel_g.top - p_pad && cy_px < panel_g.bottom + p_pad;
+    on_handle || on_panel
+}
+
 /// Hover-to-open / auto-collapse step for `DockLayoutMode::EdgeAndTopPill` (Edge Panel handle + Top-Center Pill).
 fn split_hover_step(cx: &mut App) -> Option<Duration> {
     let host = cx.try_global::<Host>()?;
@@ -2498,16 +2622,18 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
     let mut compact_vis: Vec<(MonId, f32)> = Vec::new();
 
     let Some(h) = host_mut(cx) else { return None };
+    let menu_bar = h.prefs.menu_bar_mode();
+    let edge_hold_min = Duration::from_millis(u64::from(h.prefs.motion.expand_ms).saturating_add(150));
     let mut needs_fast_poll = false;
     for (id, mon_handle, mon_rect, geo) in snapshots {
         let Some(d) = h.docks.iter_mut().find(|d| d.id == id) else { continue };
         let Some(geo) = geo else { continue };
         let is_active = id == active;
-        if d.edge_open || d.top_pill_open || d.edge_spring.value > 0.0 || d.top_spring.value > 0.0 {
+        if d.edge_open || d.edge_spring.value > 0.0 || (!menu_bar && (d.top_pill_open || d.top_spring.value > 0.0)) {
             needs_fast_poll = true;
         }
 
-        if !d.top_pill_open && d.top_spring.value <= 0.001 {
+        if !menu_bar && !d.top_pill_open && d.top_spring.value <= 0.001 {
             if tp.idle_style == crate::settings::TopPillIdleStyle::Adaptive
                 && now_ms.saturating_sub(d.top_last_max_check_ms) >= 500
             {
@@ -2528,16 +2654,11 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
             }
         }
 
-        // 1. Edge Panel (Kind::Middle): when closed, test against the stable Edge Handle rect so a closing glide cannot re-trigger itself.
+        // 1. Edge Panel (Kind::Middle): when open, union the stable expanded panel (extended to the physical monitor edge)
+        // with the Edge Handle so keeping the cursor on the handle NEVER causes expand/collapse shivering.
         let handle_g = layout::edge_handle_rect(mon_rect, side_left, ep.handle_width, ep.handle_height, ep.handle_offset_y, geo.scale);
-        let pad = if d.edge_open { 16 } else { 6 };
-        let edge_hot = if d.edge_open {
-            let mg = geo.glass(Kind::Middle);
-            cx_px >= mg.left - pad && cx_px < mg.right + pad && cy_px >= mg.top - pad && cy_px < mg.bottom + pad
-        } else {
-            let near_x = if side_left { cx_px >= mon_rect.left && cx_px <= handle_g.right + pad } else { cx_px >= handle_g.left - pad && cx_px <= mon_rect.right };
-            near_x && cy_px >= handle_g.top - pad && cy_px < handle_g.bottom + pad
-        };
+        let full_panel_g = layout::edge_panel_rect(mon_rect, side_left, d.widths.middle, ep.handle_offset_y, geo.unit);
+        let edge_hot = edge_panel_hot(cx_px, cy_px, mon_rect, handle_g, full_panel_g, side_left, d.edge_open);
         let near_edge_zone = if side_left {
             cx_px >= mon_rect.left && cx_px <= handle_g.right + 72
         } else {
@@ -2548,11 +2669,13 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
             needs_fast_poll = true;
         }
         let edge_kept = edge_busy && is_active;
+        let in_open_grace = d.edge_opened_at.is_some_and(|t| now.duration_since(t) < edge_hold_min);
         if !d.edge_open {
             if edge_hot || edge_kept {
                 let since = *d.edge_hover_since.get_or_insert(now);
                 if edge_kept || now.duration_since(since) >= open_delay {
                     d.edge_open = true;
+                    d.edge_opened_at = Some(now);
                     d.edge_hover_since = None;
                     d.edge_leave_since = None;
                     edge_vis.push((id, true));
@@ -2560,53 +2683,56 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
             } else {
                 d.edge_hover_since = None;
             }
-        } else if edge_hot || edge_kept {
+        } else if edge_hot || edge_kept || in_open_grace {
             d.edge_leave_since = None;
         } else {
             let since = *d.edge_leave_since.get_or_insert(now);
             if now.duration_since(since) >= close_delay {
                 d.edge_open = false;
+                d.edge_opened_at = None;
                 d.edge_leave_since = None;
                 edge_vis.push((id, false));
             }
         }
 
-        // 2. Unified Top-Center Pill (Kind::Right): test against the adaptive compact idle rect while closed, and expanded pill while open.
-        let (idle_w, idle_h) = split_top_idle_dims(tp, d.compact_spring.value);
-        let rg = if d.top_pill_open {
-            geo.glass(Kind::Right)
-        } else {
-            layout::top_pill_idle_rect(mon_rect, idle_w, idle_h, geo.side_unit)
-        };
-        let top_min_x = rg.left - if d.top_pill_open { 14 } else { 10 };
-        let top_max_x = rg.right + if d.top_pill_open { 14 } else { 10 };
-        let top_min_y = mon_rect.top;
-        let top_max_y = if d.top_pill_open { rg.bottom + 16 } else { (rg.bottom + 9).max(mon_rect.top + 15) };
-        let top_hot = cx_px >= top_min_x && cx_px <= top_max_x && cy_px >= top_min_y && cy_px <= top_max_y;
-        if cx_px >= top_min_x - 72 && cx_px <= top_max_x + 72 && cy_px >= top_min_y && cy_px <= top_max_y + 72 {
-            needs_fast_poll = true;
-        }
-        let top_kept = top_busy && is_active;
-        if !d.top_pill_open {
-            if top_hot || top_kept {
-                let since = *d.top_hover_since.get_or_insert(now);
-                if top_kept || now.duration_since(since) >= top_open_delay {
-                    d.top_pill_open = true;
-                    d.top_hover_since = None;
-                    d.top_leave_since = None;
-                    top_vis.push((id, true));
-                }
+        // 2. Unified Top-Center Pill (Kind::Right): skip completely in EasyBar mode (EasyBar is permanently open and never collapses).
+        if !menu_bar {
+            let (idle_w, idle_h) = split_top_idle_dims(tp, d.compact_spring.value);
+            let rg = if d.top_pill_open {
+                geo.glass(Kind::Right)
             } else {
-                d.top_hover_since = None;
+                layout::top_pill_idle_rect(mon_rect, idle_w, idle_h, geo.side_unit)
+            };
+            let top_min_x = rg.left - if d.top_pill_open { 14 } else { 10 };
+            let top_max_x = rg.right + if d.top_pill_open { 14 } else { 10 };
+            let top_min_y = mon_rect.top;
+            let top_max_y = if d.top_pill_open { rg.bottom + 16 } else { (rg.bottom + 9).max(mon_rect.top + 15) };
+            let top_hot = cx_px >= top_min_x && cx_px <= top_max_x && cy_px >= top_min_y && cy_px <= top_max_y;
+            if cx_px >= top_min_x - 72 && cx_px <= top_max_x + 72 && cy_px >= top_min_y && cy_px <= top_max_y + 72 {
+                needs_fast_poll = true;
             }
-        } else if top_hot || top_kept {
-            d.top_leave_since = None;
-        } else {
-            let since = *d.top_leave_since.get_or_insert(now);
-            if now.duration_since(since) >= top_close_delay {
-                d.top_pill_open = false;
+            let top_kept = top_busy && is_active;
+            if !d.top_pill_open {
+                if top_hot || top_kept {
+                    let since = *d.top_hover_since.get_or_insert(now);
+                    if top_kept || now.duration_since(since) >= top_open_delay {
+                        d.top_pill_open = true;
+                        d.top_hover_since = None;
+                        d.top_leave_since = None;
+                        top_vis.push((id, true));
+                    }
+                } else {
+                    d.top_hover_since = None;
+                }
+            } else if top_hot || top_kept {
                 d.top_leave_since = None;
-                top_vis.push((id, false));
+            } else {
+                let since = *d.top_leave_since.get_or_insert(now);
+                if now.duration_since(since) >= top_close_delay {
+                    d.top_pill_open = false;
+                    d.top_leave_since = None;
+                    top_vis.push((id, false));
+                }
             }
         }
     }
@@ -2692,11 +2818,12 @@ fn apply_theme_effects(cx: &mut App) {
 fn apply_opaque(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
     let on = host.prefs.opaque;
+    let right_plain = host.prefs.right_is_plain();
     super::look::set_plain(on);
-    let glasses: Vec<Rc<RefCell<IslandGlass>>> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| p.glass.clone())).collect();
+    let glasses: Vec<(Kind, Rc<RefCell<IslandGlass>>)> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| (p.kind, p.glass.clone()))).collect();
     cx.spawn(async move |cx| {
-        for g in glasses {
-            g.borrow_mut().set_plain(on);
+        for (kind, g) in glasses {
+            g.borrow_mut().set_plain(if kind == Kind::Right { right_plain } else { on });
         }
         let _ = cx.update(|cx| {
             crate::shell::cover::refresh_dock_windows(cx);
@@ -2845,8 +2972,8 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     if was_on.is_some_and(|was_on| switch_stops(was_on, fresh.dock_enabled)) {
         log::info!("dock: the switch is off in the settings file; stopping");
         crate::shell::exits::log_exit(crate::shell::exits::Exit::SwitchOff, "");
-        crate::shell::taskbar_hide::release_autohide_now();
         shutdown(cx);
+        crate::shell::taskbar_hide::release_autohide_now();
         return;
     }
     let mut fresh = fresh;
@@ -3257,6 +3384,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         edge_open: false,
         edge_hover_since: None,
         edge_leave_since: None,
+        edge_opened_at: None,
         edge_spring: super::split_motion::SpringTrack::settled(0.0),
         top_pill_open: false,
         top_hover_since: None,
@@ -3417,14 +3545,14 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                         }
                         crate::shell::exits::log_exit(crate::shell::exits::Exit::RestartMessage, "");
                         RESTART.store(true, std::sync::atomic::Ordering::Relaxed);
-                        crate::shell::taskbar_hide::release_autohide_now();
                         cx.update(shutdown);
+                        crate::shell::taskbar_hide::release_autohide_now();
                         break;
                     }
                     Command::Stop => {
                         crate::shell::exits::log_exit(crate::shell::exits::Exit::StopMessage, "");
-                        crate::shell::taskbar_hide::release_autohide_now();
                         cx.update(shutdown);
+                        crate::shell::taskbar_hide::release_autohide_now();
                         break;
                     }
                     Command::Reload => cx.update(reload),
@@ -3480,14 +3608,24 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                     if host.prefs.split_mode() && p.kind == Kind::Left {
                         continue;
                     }
+                    if p.kind == Kind::Right && host.prefs.right_is_plain() {
+                        continue;
+                    }
                     changed |= p.glass.borrow_mut().poll_tone(now);
                 }
+                let menu_bar = host.prefs.menu_bar_mode();
                 let idle_split = host.prefs.split_mode()
-                    && host.docks.iter().all(|d| !d.edge_open && !d.top_pill_open);
+                    && host.docks.iter().all(|d| !d.edge_open && (menu_bar || !d.top_pill_open));
                 if changed {
                     crate::shell::cover::refresh_dock_windows(cx);
                 }
-                Some(if idle_split { Duration::from_millis(600) } else { TONE_EVERY })
+                Some(if menu_bar {
+                    Duration::from_millis(1000)
+                } else if idle_split {
+                    Duration::from_millis(600)
+                } else {
+                    TONE_EVERY
+                })
             });
             let Some(next) = next else { break };
             wait = next;
@@ -3518,6 +3656,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         if super::panel::only_panels_left(cx) {
             crate::shell::exits::log_exit(crate::shell::exits::Exit::IslandsClosed, "");
             shutdown(cx);
+            crate::shell::taskbar_hide::release_autohide_now();
         }
     })
     .detach();
@@ -3927,5 +4066,18 @@ mod tests {
         assert!(outside(9, 1000), "on the margin, outside the glass (the window is there, the glass is not)");
         assert!(outside(1500, 100), "elsewhere");
         assert!(!outside(300, 500), "on the panel");
+    }
+
+    #[test]
+    fn edge_panel_stays_hot_while_cursor_rests_on_handle_or_screen_edge() {
+        let mon = Rect::new(0, 0, 1920, 1080);
+        let handle = Rect::new(1916, 200, 1920, 880);
+        let panel = Rect::new(1820, 340, 1892, 740);
+        // Resting at top of handle (above expanded panel) must stay hot when open -> no shivering!
+        assert!(super::edge_panel_hot(1919, 210, mon, handle, panel, false, true));
+        // Resting at physical right screen edge (behind floating panel gap) must stay hot when open.
+        assert!(super::edge_panel_hot(1919, 500, mon, handle, panel, false, true));
+        // Moving well away from both handle and panel closes it.
+        assert!(!super::edge_panel_hot(1500, 500, mon, handle, panel, false, true));
     }
 }

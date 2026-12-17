@@ -128,7 +128,7 @@ pub struct DockSystem {
 }
 
 /// How long dropping waits for the window thread to take the band back and end.
-const END_WAIT: Duration = Duration::from_secs(3);
+const END_WAIT: Duration = Duration::from_secs(5);
 
 /// The band the host took out of the work area ITSELF, with no shell to ask (see `shellhost/workarea.rs`). The islands float inside it
 /// just like inside a granted band, so [`DockSystem::placement_area`] puts it back the same way. `None`: there is none.
@@ -432,8 +432,20 @@ impl DockSystem {
         let m = primary_monitor()?;
         let shared = self.shared.lock().unwrap_or_else(|p| p.into_inner());
         let band = edge_band().or(shared.band).or(own_band());
-        // The active band may still belong to the previous edge during a change.
-        let edge = band.map_or(shared.edge, |b| if b.width() < b.height() { DockEdge::Right } else { DockEdge::Bottom });
+        // Infer the active band's actual edge from its position relative to the monitor rect.
+        let edge = band.map_or(shared.edge, |b| {
+            if b.width() < b.height() {
+                if (b.left - m.rect.left).abs() <= (m.rect.right - b.right).abs() {
+                    DockEdge::Left
+                } else {
+                    DockEdge::Right
+                }
+            } else if (b.top - m.rect.top).abs() <= (m.rect.bottom - b.bottom).abs() {
+                DockEdge::Top
+            } else {
+                DockEdge::Bottom
+            }
+        });
         Some((m, placement_area_on_edge(m.work, band, m.rect, edge)))
     }
 
