@@ -354,6 +354,7 @@ fn send_energy_cmd(cmd: u32) -> Result<ConservationState, String> {
         Err(true) => return Err("Access denied opening Lenovo EnergyDrv (try running elevated)".into()),
         Err(false) => return Err("Lenovo EnergyDrv driver not available on this device".into()),
     };
+    let mut out_val: u32 = 0;
     let mut ret: u32 = 0;
     let res = unsafe {
         DeviceIoControl(
@@ -361,8 +362,8 @@ fn send_energy_cmd(cmd: u32) -> Result<ConservationState, String> {
             IOCTL_LENOVO_BATTERY_MODE,
             Some((&cmd as *const u32).cast()),
             4,
-            None,
-            0,
+            Some((&mut out_val as *mut u32).cast()),
+            4,
             Some(&mut ret),
             None,
         )
@@ -1295,9 +1296,16 @@ impl Sampler {
             sensors.push(ThermalSensor { name: "GPU Core".into(), temp_c: gt });
         }
 
-        let battery = read_battery_detail();
+        let mut battery = read_battery_detail();
+        if battery.temp_c.is_none() && battery.present {
+            // Fall back to the coolest ACPI chassis/secondary thermal zone when the SMBus battery
+            // firmware does not expose `BatteryTemperature` directly.
+            battery.temp_c = sensors.last().map(|z| z.temp_c);
+        }
         if let Some(bt) = battery.temp_c {
-            sensors.push(ThermalSensor { name: "Battery".into(), temp_c: bt });
+            if !sensors.iter().any(|z| z.name == "Battery") {
+                sensors.push(ThermalSensor { name: "Battery".into(), temp_c: bt });
+            }
         }
         let conservation = query_conservation();
         let uptime_secs = unsafe { GetTickCount64() } / 1000;
