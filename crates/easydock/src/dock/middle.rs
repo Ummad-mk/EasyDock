@@ -1420,14 +1420,11 @@ impl Render for MiddleIsland {
             let max_gh = ep.handle_height.clamp(40.0, 960.0);
             let size = window.viewport_size();
             let (pw, ph) = (f32::from(size.width), f32::from(size.height));
-            let [mut ml, mut mt, gw, gh] = host::glass_box_logical_on(mon, Kind::Middle, cx).unwrap_or_else(|| {
+            let [ml, mut mt, gw, gh] = host::glass_box_logical_on(mon, Kind::Middle, cx).unwrap_or_else(|| {
                 let [ml, mt, mr, mb] = host::insets_on(mon, Kind::Middle, cx).margins;
                 [ml, mt, (pw - ml - mr).max(3.0), (ph - mt - mb).max(20.0)]
             });
             let (gw, gh) = (gw.min(max_gw).max(3.0), gh.min(max_gh).max(20.0));
-            if ep.side != crate::settings::EdgePanelSide::Left && pw > gw {
-                ml = ml.max((pw - gw - 6.0).max(0.0));
-            }
             if ph > gh {
                 mt = mt.clamp(0.0, (ph - gh).max(0.0));
             }
@@ -1655,13 +1652,25 @@ impl Render for MiddleIsland {
         let (physical_glass, content_opacity, handle_grip_alpha, glide_x) = match edge_anim {
             Some(ea) if ea < 1.0 => {
                 let s_t = ea.clamp(0.0, 1.0);
-                let ep = cx.global::<Settings>().dock_edge_panel;
-                let min_w = (ep.handle_width.clamp(4.0, 32.0) * env.scale).min(physical_glass[2]);
-                let min_h = (ep.handle_height.clamp(40.0, 960.0) * env.scale).min(physical_glass[3]);
-                let gw = min_w + (physical_glass[2] - min_w) * s_t;
-                let gh = min_h + (physical_glass[3] - min_h) * s_t;
-                let gx = if left_edge { physical_glass[0] } else { physical_glass[0] + physical_glass[2] - gw };
-                let gy = physical_glass[1] + (physical_glass[3] - gh) * 0.5;
+                let [gx, gy, gw, gh] = if let Some(h) = host::edge_handle_box_in_window(mon, cx) {
+                    // Lerp all 4 coordinates directly from the exact collapsed handle box to the
+                    // expanded dock box so height grows/shrinks smoothly even when handle_height > dock_height.
+                    [
+                        h[0] + (physical_glass[0] - h[0]) * s_t,
+                        h[1] + (physical_glass[1] - h[1]) * s_t,
+                        h[2] + (physical_glass[2] - h[2]) * s_t,
+                        h[3] + (physical_glass[3] - h[3]) * s_t,
+                    ]
+                } else {
+                    let ep = cx.global::<Settings>().dock_edge_panel;
+                    let min_w = (ep.handle_width.clamp(4.0, 32.0) * env.scale).min(physical_glass[2]);
+                    let target_h = ep.handle_height.clamp(40.0, 960.0) * env.scale;
+                    let gw = min_w + (physical_glass[2] - min_w) * s_t;
+                    let gh = target_h + (physical_glass[3] - target_h) * s_t;
+                    let gx = if left_edge { physical_glass[0] } else { physical_glass[0] + physical_glass[2] - gw };
+                    let gy = (physical_glass[1] + (physical_glass[3] - gh) * 0.5).clamp(0.0, (physical_h * scale - gh).max(0.0));
+                    [gx, gy, gw, gh]
+                };
                 (
                     [gx, gy, gw, gh],
                     super::split_motion::panel_content_opacity(ea, edge_open),
