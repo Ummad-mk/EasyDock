@@ -86,6 +86,9 @@ fn reusable(at_events: u64, now_events: u64, age: Duration) -> bool {
 /// is more than one dock) a listing made after the latest task-list event is given to every island that asks for it, and an island that
 /// comes while another is listing waits for that listing instead of making its own. Without it nothing is kept.
 pub fn running_groups(shared: bool) -> Groups {
+    if crate::shell::taskbar_hide::is_hiding_atomic() {
+        let _ = rf_win::shellhost::minimized::hide_minimized_bars_while_taskbar_hidden();
+    }
     if !shared {
         LISTING.lock().unwrap_or_else(|p| p.into_inner()).take();
         return rf_win::dock::identity::running_groups();

@@ -31,6 +31,13 @@ use rf_win::taskbar_hide::{self, Config, TaskbarHider};
 use crate::dock::parts::{self, Part};
 use crate::settings::Settings;
 
+static HIDING_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Lock-free check (usable from worker threads) for whether EasyShell is currently hiding Explorer's taskbar.
+pub fn is_hiding_atomic() -> bool {
+    HIDING_ACTIVE.load(Ordering::Relaxed)
+}
+
 /// The dock's band as the dock last said it (`None` inside: it reserves none). `None` outside: the dock has not said yet.
 static BAND: Mutex<Option<Option<i32>>> = Mutex::new(None);
 static EDGE: Mutex<rf_win::dock::layout::DockEdge> = Mutex::new(rf_win::dock::layout::DockEdge::Bottom);
@@ -221,6 +228,12 @@ fn start(cx: &mut App) {
     let cfg = Config { state_dir, guard_exe: taskbar_hide::guard_next_to_exe(), band_px: band.flatten(), band_known: band.is_some() };
     match TaskbarHider::start_on(cfg, crate::dock::reserve_edge(cx)) {
         Ok(hider) => {
+            HIDING_ACTIVE.store(true, Ordering::Relaxed);
+            let _ = std::thread::Builder::new()
+                .name("hide-minimized-bars".into())
+                .spawn(|| {
+                    let _ = rf_win::shellhost::minimized::hide_minimized_bars_while_taskbar_hidden();
+                });
             hider.set_wanted(true);
             let others = OTHER_BANDS.lock().unwrap_or_else(|p| p.into_inner()).clone();
             if !others.is_empty() {
@@ -293,6 +306,7 @@ pub fn release_autohide_now() {
 /// The host is shutting down: the taskbar is shown again before anything else is torn down. Waits for the thread for three seconds
 /// at most; what it did not finish is the guard's to finish.
 pub fn stop(cx: &mut App) {
+    HIDING_ACTIVE.store(false, Ordering::Relaxed);
     // (also when the hide was already turned off, so that a hook left answering TRUE does not outlive the hide)
     rf_win::dock::attention::suppress_min_rect(false);
     if !cx.has_global::<Hiding>() {

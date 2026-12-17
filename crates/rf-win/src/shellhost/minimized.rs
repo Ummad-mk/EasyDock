@@ -279,6 +279,69 @@ pub fn park_shown_bars() -> usize {
     moved
 }
 
+/// Ensures `ARW_HIDE` is active in the current session and immediately parks any minimized
+/// window titlebars currently visible at the bottom-left of the desktop off-screen at `(-32000, -32000)`.
+/// Used when EasyShell hides Explorer's taskbar so minimized apps never leave a stray dark pill on the desktop.
+pub fn hide_minimized_bars_while_taskbar_hidden() -> usize {
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowRect, IsHungAppWindow, IsIconic, IsWindowVisible, MINIMIZEDMETRICS,
+        MINIMIZEDMETRICS_ARRANGE, SPI_SETMINIMIZEDMETRICS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, SystemParametersInfoW,
+    };
+    use windows::core::BOOL;
+
+    if let Some(cur) = SystemMetrics.get() {
+        if !cur.hidden() {
+            let next = cur.with_hide();
+            let mut m = MINIMIZEDMETRICS {
+                cbSize: size_of::<MINIMIZEDMETRICS>() as u32,
+                iWidth: next.width,
+                iHorzGap: next.horz_gap,
+                iVertGap: next.vert_gap,
+                iArrange: MINIMIZEDMETRICS_ARRANGE(next.arrange as i32),
+            };
+            unsafe {
+                let _ = SystemParametersInfoW(
+                    SPI_SETMINIMIZEDMETRICS,
+                    m.cbSize,
+                    Some(&mut m as *mut MINIMIZEDMETRICS as *mut _),
+                    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(WRITE_FLAGS),
+                );
+            }
+        }
+    }
+
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        unsafe {
+            let mut r = RECT::default();
+            if GetWindowRect(h, &mut r).is_ok()
+                && is_shown_bar(IsIconic(h).as_bool(), IsWindowVisible(h).as_bool(), r.left, r.top)
+                && !IsHungAppWindow(h).as_bool()
+            {
+                (*(l.0 as *mut Vec<isize>)).push(h.0 as isize);
+            }
+        }
+        BOOL(1)
+    }
+    let mut bars: Vec<isize> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut bars as *mut Vec<isize> as isize));
+    }
+    let mut moved = 0;
+    for h in bars {
+        let h = HWND(h as *mut _);
+        unsafe {
+            if IsIconic(h).as_bool()
+                && SetWindowPos(h, None, PARKED, PARKED, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
+            {
+                moved += 1;
+            }
+        }
+    }
+    moved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
