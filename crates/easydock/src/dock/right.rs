@@ -421,10 +421,11 @@ impl RightIsland {
             let status = plan::status_block(buttons);
             return 2.0 * plan::SIDE_PAD + status + plan::CLOCK_H + self.tray_extra + if self.content.bell { plan::RIGHT_GAP + plan::BUTTON } else { 0.0 } + if self.mon.is_home() && show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 };
         }
+        let split_sysmon = if super::host::top_pill_anim(self.mon, cx).is_some() { plan::BUTTON + plan::RIGHT_GAP } else { 0.0 };
         if self.mon.is_home() {
-            plan::right_width_for(&self.lines, self.status_buttons(cx).len()) + self.tray_extra + if show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 }
+            plan::right_width_for(&self.lines, self.status_buttons(cx).len()) + self.tray_extra + split_sysmon + if show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 }
         } else {
-            plan::right_width_secondary(plan::clock_width(&self.lines), self.content.bell)
+            plan::right_width_secondary(plan::clock_width(&self.lines), self.content.bell) + split_sysmon
         }
     }
 
@@ -1080,6 +1081,22 @@ impl Render for RightIsland {
                 .when(tp.show_clock_in_idle && clock_alpha > 0.02, |d| {
                     d.child(div().opacity(clock_alpha).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(self.lines.time.clone()))
                 })
+                .when(tp.show_sysmon_in_idle && clock_alpha > 0.02, |d| {
+                    d.child(
+                        div()
+                            .id("top-pill-idle-sysmon")
+                            .opacity(clock_alpha)
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(move |s| s.bg(hover))
+                            .on_hover(move |on: &bool, _, cx| super::sysmon_panel::hover_trigger(mon, *on, cx))
+                            .child(Icon::new(L::Gauge).size(px(13.0)).text_color(fg)),
+                    )
+                })
                 .when(tp.show_notif_dot_in_idle && unread.is_some() && clock_alpha > 0.02, |d| {
                     d.child(div().opacity(clock_alpha).w(px(7.0)).h(px(7.0)).rounded_full().bg(accent))
                 })
@@ -1246,6 +1263,24 @@ impl Render for RightIsland {
         });
         let row_opacity = top_pill.map_or(1.0, |(open, a)| super::split_motion::top_pill_content_opacity(a, open));
 
+        let sysmon_btn = top_pill.is_some().then(|| {
+            let fg = pal.text().hsla();
+            div()
+                .id("top-pill-sysmon-btn")
+                .mr(px(plan::RIGHT_GAP * k))
+                .w(px(plan::BUTTON * k))
+                .h(px(plan::BUTTON * k))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .active(move |s| s.bg(pressed))
+                .on_hover(move |on: &bool, _, cx| super::sysmon_panel::hover_trigger(mon, *on, cx))
+                .child(Icon::new(L::Gauge).size(px(16.0 * k)).text_color(fg))
+        });
+
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         super::host::island_box(pal, fallback, k)
@@ -1274,6 +1309,7 @@ impl Render for RightIsland {
                 .when(vertical, |d| d.flex_col().py(px(plan::SIDE_PAD * k)))
                 .items_center()
                 .children(unified_left)
+                .children(sysmon_btn)
                 .children(tray)
                 // the island's own buttons (`status_row` above), then the separator
                 .children(status_row)

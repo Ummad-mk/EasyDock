@@ -2410,7 +2410,7 @@ fn autohide_step(cx: &mut App) -> Option<Duration> {
         .collect();
     let now = Instant::now();
     let mut changed = Vec::new();
-    let Some(h) = host_mut(cx) else { return false };
+    let Some(h) = host_mut(cx) else { return None };
     for (id, r, band, covered) in looks {
         let Some(d) = h.docks.iter_mut().find(|d| d.id == id) else { continue };
         let edge = h.prefs.position;
@@ -2445,7 +2445,10 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
     let Some((cx_px, cy_px)) = cursor_px() else { return Some(SPLIT_HOVER_IDLE) };
     let active = host.active_dock().id;
     let edge_busy = super::app_menu::is_open(cx) || super::hover_preview::is_shown(cx) || super::island_menu::is_open_on(Kind::Middle, cx);
-    let top_busy = super::panel::is_open(cx) || super::island_menu::is_open_on(Kind::Right, cx) || super::island_menu::is_open_on(Kind::Left, cx);
+    let top_busy = super::panel::is_open(cx)
+        || super::sysmon_panel::is_shown(cx)
+        || super::island_menu::is_open_on(Kind::Right, cx)
+        || super::island_menu::is_open_on(Kind::Left, cx);
     let ep = host.prefs.edge_panel;
     let tp = host.prefs.top_pill;
     let open_delay = Duration::from_millis(u64::from(ep.hover_open_ms));
@@ -2621,10 +2624,10 @@ fn wake_glass_poll(cx: &mut App) {
 fn apply_glass_refraction(s: &Settings) {
     let flat_frosted = matches!(s.dock_theme, crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic);
     let look = rf_win::glass::LookParams {
-        frost: s.hg_frost,
-        tint: s.hg_tint,
-        refraction: if flat_frosted { 0 } else { s.hg_refraction },
-        saturation: if flat_frosted { 45 } else { s.hg_saturation },
+        frost: f32::from(s.hg_frost),
+        tint: f32::from(s.hg_tint),
+        refraction: if flat_frosted { 0.0 } else { f32::from(s.hg_refraction) },
+        saturation: if flat_frosted { 45.0 } else { f32::from(s.hg_saturation) },
     };
     rf_win::glass::set_look(look);
 }
@@ -3446,11 +3449,11 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                     }
                     changed |= p.glass.borrow_mut().poll_tone(now);
                 }
+                let idle_split = host.prefs.split_mode()
+                    && host.docks.iter().all(|d| !d.edge_open && !d.top_pill_open);
                 if changed {
                     crate::shell::cover::refresh_dock_windows(cx);
                 }
-                let idle_split = host.prefs.split_mode()
-                    && host.docks.iter().all(|d| !d.edge_open && !d.top_pill_open);
                 Some(if idle_split { Duration::from_millis(600) } else { TONE_EVERY })
             });
             let Some(next) = next else { break };
