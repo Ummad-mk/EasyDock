@@ -1268,13 +1268,14 @@ impl Render for RightIsland {
         });
         let row_opacity = top_pill.map_or(1.0, |(open, a)| super::split_motion::top_pill_content_opacity(a, open));
 
+        let menu_bar = host::menu_bar_mode(cx);
         let sysmon_btn = top_pill.is_some().then(|| {
             let fg = pal.text().hsla();
             div()
                 .id("top-pill-sysmon-btn")
                 .mr(px(plan::RIGHT_GAP * k))
-                .w(px(plan::BUTTON * k))
-                .h(px(plan::BUTTON * k))
+                .w(px(if menu_bar { 26.0 } else { plan::BUTTON * k }))
+                .h(px(if menu_bar { 24.0 } else { plan::BUTTON * k }))
                 .rounded_full()
                 .flex()
                 .items_center()
@@ -1286,7 +1287,28 @@ impl Render for RightIsland {
                     cx.stop_propagation();
                     super::sysmon_panel::toggle(mon, cx);
                 })
-                .child(Icon::new(L::Gauge).size(px(16.0 * k)).text_color(fg))
+                .child(Icon::new(L::Gauge).size(px(if menu_bar { 14.5 } else { 16.0 * k })).text_color(fg))
+        });
+
+        let battery_menu_btn = menu_bar.then(|| {
+            let fg = pal.text().hsla();
+            div()
+                .id("top-bar-easybattery-btn")
+                .mr(px(plan::RIGHT_GAP * k))
+                .w(px(26.0))
+                .h(px(24.0))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .active(move |s| s.bg(pressed))
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
+                    super::sysmon_panel::open_tab(mon, super::sysmon_panel::Tab::EasyBattery, cx);
+                })
+                .child(Icon::new(L::BatteryCharging).size(px(14.5)).text_color(fg))
         });
 
         let awake_btn = top_pill.is_some().then(|| {
@@ -1297,8 +1319,8 @@ impl Render for RightIsland {
             div()
                 .id("top-pill-easyawake-btn")
                 .mr(px(plan::RIGHT_GAP * k))
-                .w(px(plan::BUTTON * k))
-                .h(px(plan::BUTTON * k))
+                .w(px(if menu_bar { 26.0 } else { plan::BUTTON * k }))
+                .h(px(if menu_bar { 24.0 } else { plan::BUTTON * k }))
                 .rounded_full()
                 .bg(active_bg)
                 .flex()
@@ -1316,14 +1338,78 @@ impl Render for RightIsland {
                         cx.notify();
                     }),
                 )
-                .child(Icon::new(L::Coffee).size(px(15.5 * k)).text_color(icon_col))
+                .child(Icon::new(L::Coffee).size(px(if menu_bar { 14.0 } else { 15.5 * k })).text_color(icon_col))
+        });
+
+        let menu_bar_left = menu_bar.then(|| {
+            let fg = pal.text().hsla();
+            h_flex()
+                .h_full()
+                .pl(px(10.0))
+                .gap(px(4.0))
+                .items_center()
+                .child(
+                    div()
+                        .id("menubar-start-btn")
+                        .w(px(26.0))
+                        .h(px(22.0))
+                        .rounded(px(5.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::actions::open_start(mon, cx);
+                        })
+                        .child(Icon::new(L::LayoutGrid).size(px(14.0)).text_color(fg)),
+                )
+                .child(
+                    div()
+                        .id("menubar-brand-btn")
+                        .px(px(8.0))
+                        .h(px(22.0))
+                        .rounded(px(5.0))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(fg)
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::actions::open_dock_settings_app(cx);
+                        })
+                        .child("EasyShell"),
+                )
+                .child(
+                    div()
+                        .id("menubar-search-btn")
+                        .px(px(7.0))
+                        .h(px(22.0))
+                        .gap(px(4.0))
+                        .rounded(px(5.0))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::actions::open_start(mon, cx);
+                        })
+                        .child(Icon::new(L::Search).size(px(13.0)).text_color(Hsla { a: 0.80, ..fg }))
+                        .child(div().text_size(px(11.5)).text_color(Hsla { a: 0.80, ..fg }).child("Search")),
+                )
         });
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         super::host::island_box(pal, fallback, k)
             .relative()
-            .when(top_pill.is_some(), |d| d.rounded_full())
+            .when(top_pill.is_some() && !menu_bar, |d| d.rounded_full())
+            .when(menu_bar, |d| d.rounded_none().border_b_1().border_color(pal.separator().hsla()))
             .children(snow)
             // a right click: the island's menu for what is under the pointer (`island_menu`; Shift+Right-click always opens the full
             // glass menu; the controls are told from the glass by their boxes, `empty.rs::right_controls`, which mirror the row below
@@ -1346,9 +1432,12 @@ impl Render for RightIsland {
                 .when(!vertical && unified_left.is_some(), |d| d.pr(px(plan::SIDE_PAD * k)))
                 .when(vertical, |d| d.flex_col().py(px(plan::SIDE_PAD * k)))
                 .items_center()
-                .children(unified_left)
-                .children(sysmon_btn)
+                .when(!menu_bar, |d| d.children(unified_left))
+                .children(menu_bar_left)
+                .when(menu_bar, |d| d.child(div().flex_1()))
                 .children(awake_btn)
+                .children(sysmon_btn)
+                .children(battery_menu_btn)
                 .children(tray)
                 // the island's own buttons (`status_row` above), then the separator
                 .children(status_row)

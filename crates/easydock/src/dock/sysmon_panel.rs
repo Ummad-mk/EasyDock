@@ -183,6 +183,11 @@ pub fn toggle(mon: MonId, cx: &mut App) {
     }
 }
 
+/// Opens EasyStats Menus directly on a specific tab (used by the macOS Menu Bar EasyBattery icon).
+pub fn open_tab(mon: MonId, tab: Tab, cx: &mut App) {
+    show(mon, Some(tab), cx);
+}
+
 pub fn hide(cx: &mut App) {
     let Some(h) = cx.try_global::<SysMonHost>() else { return };
     if !h.shown {

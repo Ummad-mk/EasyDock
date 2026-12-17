@@ -170,9 +170,15 @@ impl Prefs {
         self.layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill
     }
 
-    /// Whether the dock keeps windows from going under it: never while it hides itself or in split Edge+TopPill mode.
+    /// Whether the Top Pill is replaced by a full-width macOS-style Menu Bar that reserves screen space.
+    pub fn menu_bar_mode(&self) -> bool {
+        self.split_mode() && self.top_pill.menu_bar_mode
+    }
+
+    /// Whether the dock keeps windows from going under it: never while it hides itself or in split Edge+TopPill mode
+    /// (except in macOS Menu Bar mode, which reserves the top bar strip via AppBar).
     pub fn reserves(&self) -> bool {
-        self.reserve && !self.autohide && !self.split_mode()
+        self.menu_bar_mode() || (self.reserve && !self.autohide && !self.split_mode())
     }
 }
 
@@ -610,28 +616,34 @@ fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, p
     let middle_glass = if edge_anim > 0.0 { full_g } else { handle_g };
     let middle_pl = layout::Placement { window: union_pl.window, glass: middle_glass };
 
-    let left_w = split_left_section_width(prefs.search);
-    let expanded_w = left_w + layout::TOP_PILL_DIVIDER + widths.right.max(120.0);
-    let top_anim = top_anim.clamp(0.0, 1.0);
-    let top_compact = top_compact.clamp(0.0, 1.0);
-    let (idle_w, idle_h) = split_top_idle_dims(tp, top_compact);
-    let top_rect = layout::top_pill_unified_rect(mon.rect, idle_w, idle_h, expanded_w, layout::SIDE_HEIGHT, top_anim, side_unit);
-    // Keep a single stable swapchain window at the expanded pill bounds across idle, morph, and expanded
-    // states; `hit::set_region` and `glass.set_shape` clip both input and rendering strictly to `top_rect`,
-    // eliminating the 1-frame swapchain resize flicker when the Top Pill finishes contracting.
-    let max_idle_w = tp.idle_width.max(tp.edge_strip_width.clamp(48.0, 200.0));
-    let max_idle_h = tp.idle_height.max(tp.edge_strip_height.clamp(4.0, 20.0));
-    let full_top_rect = layout::top_pill_unified_rect(
-        mon.rect,
-        max_idle_w,
-        max_idle_h,
-        expanded_w.max(max_idle_w),
-        layout::SIDE_HEIGHT.max(max_idle_h),
-        1.0,
-        side_unit,
-    );
-    let full_top_pl = layout::top_pill_placement(full_top_rect, mon.rect, side_unit, shadow);
-    let top_pl = layout::Placement { window: full_top_pl.window, glass: top_rect };
+    let (top_rect, top_pl) = if prefs.menu_bar_mode() {
+        let bar_h = (MENU_BAR_HEIGHT * scale).round().max(24.0) as i32;
+        let bar_rect = Rect::from_xywh(mon.rect.left, mon.rect.top, mon.rect.width(), bar_h);
+        (bar_rect, layout::Placement { window: bar_rect, glass: bar_rect })
+    } else {
+        let left_w = split_left_section_width(prefs.search);
+        let expanded_w = left_w + layout::TOP_PILL_DIVIDER + widths.right.max(120.0);
+        let top_anim = top_anim.clamp(0.0, 1.0);
+        let top_compact = top_compact.clamp(0.0, 1.0);
+        let (idle_w, idle_h) = split_top_idle_dims(tp, top_compact);
+        let top_rect = layout::top_pill_unified_rect(mon.rect, idle_w, idle_h, expanded_w, layout::SIDE_HEIGHT, top_anim, side_unit);
+        // Keep a single stable swapchain window at the expanded pill bounds across idle, morph, and expanded
+        // states; `hit::set_region` and `glass.set_shape` clip both input and rendering strictly to `top_rect`,
+        // eliminating the 1-frame swapchain resize flicker when the Top Pill finishes contracting.
+        let max_idle_w = tp.idle_width.max(tp.edge_strip_width.clamp(48.0, 200.0));
+        let max_idle_h = tp.idle_height.max(tp.edge_strip_height.clamp(4.0, 20.0));
+        let full_top_rect = layout::top_pill_unified_rect(
+            mon.rect,
+            max_idle_w,
+            max_idle_h,
+            expanded_w.max(max_idle_w),
+            layout::SIDE_HEIGHT.max(max_idle_h),
+            1.0,
+            side_unit,
+        );
+        let full_top_pl = layout::top_pill_placement(full_top_rect, mon.rect, side_unit, shadow);
+        (top_rect, layout::Placement { window: full_top_pl.window, glass: top_rect })
+    };
 
     let islands = Islands { left: top_rect, middle: middle_glass, right: top_rect };
     let placements = Placements { left: top_pl, middle: middle_pl, right: top_pl };
@@ -827,14 +839,23 @@ fn animate_edge_panel(mon: MonId, open: bool, cx: &mut App) {
     animate_split_spring(mon, Kind::Middle, open, cx);
 }
 
+pub const MENU_BAR_HEIGHT: f32 = 30.0;
+
+pub fn menu_bar_mode(cx: &App) -> bool {
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.menu_bar_mode())
+}
+
 pub fn top_pill_collapsed(mon: MonId, cx: &App) -> bool {
-    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && h.dock(mon).is_some_and(|d| d.top_spring.value < 0.35))
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.split_mode() && !h.prefs.menu_bar_mode() && h.dock(mon).is_some_and(|d| d.top_spring.value < 0.35))
 }
 
 pub fn top_pill_anim(mon: MonId, cx: &App) -> Option<(bool, f32)> {
     let h = cx.try_global::<Host>()?;
     if !h.prefs.split_mode() {
         return None;
+    }
+    if h.prefs.menu_bar_mode() {
+        return Some((true, 1.0));
     }
     let d = h.dock(mon)?;
     Some((d.top_pill_open, d.top_spring.value))
@@ -1821,7 +1842,12 @@ fn refresh_hide_flag(cx: &mut App) {
 fn apply_home_reserve(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
     let Some(system) = host.system.as_ref() else { return };
-    let band = if host.prefs.reserves() {
+    let band = if host.prefs.menu_bar_mode() {
+        let scale = host.area().map_or(1.0, |(m, _)| m.scale());
+        let thickness = (MENU_BAR_HEIGHT * scale).round().max(24.0) as i32;
+        system.reserve_on(Some(thickness), DockEdge::Top);
+        Some(thickness)
+    } else if host.prefs.reserves() {
         // the band is the dock's own height and margins: it follows the size (and any enlarged side islands) too
         let (unit, side_unit) = host.area().map_or((1.0, 1.0), |(m, _)| {
             (
