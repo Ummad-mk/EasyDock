@@ -133,6 +133,12 @@ pub fn subscribe(callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) 
         let mut keep = Follow::new(&wake);
         let mut last: Option<BluetoothSnapshot> = None;
         let mut tell = |s: BluetoothSnapshot| {
+            // WinRT `Radio::GetRadiosAsync()` intermittently returns empty/fails while the Bluetooth
+            // stack wakes or scans. Once a Bluetooth radio has been detected, ignore transient
+            // `available: false` blips so the Control Center tile never flickers out and back in.
+            if !s.available && last.as_ref().is_some_and(|prev| prev.available) {
+                return;
+            }
             if last.as_ref() != Some(&s) {
                 // (counts only: no name and no address goes into the log)
                 let count = |has: fn(&Device) -> bool| s.devices.iter().filter(|d| has(d)).count();
@@ -186,6 +192,11 @@ pub fn read_once() -> BluetoothSnapshot {
 }
 
 fn radio() -> Option<Radio> {
+    if let Some(r) = super::radio::find(super::radio::Kind::Bluetooth) {
+        return Some(r);
+    }
+    // Retry once briefly on transient WinRT radio enumeration failure.
+    std::thread::sleep(Duration::from_millis(40));
     super::radio::find(super::radio::Kind::Bluetooth)
 }
 

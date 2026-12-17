@@ -16,7 +16,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f?style=for-the-badge)](Cargo.toml)
 
 <p>
-  <a href="https://github.com/Ummad-mk/EasyDock/releases/latest"><strong>Download Latest Release (v2.5.0)</strong></a>
+  <a href="https://github.com/Ummad-mk/EasyDock/releases/latest"><strong>Download Latest Release (v2.5.1)</strong></a>
   &nbsp;&bull;&nbsp;
   <a href="#live-demos">Watch Live Demos</a>
   &nbsp;&bull;&nbsp;

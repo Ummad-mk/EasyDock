@@ -595,15 +595,20 @@ fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, p
     let side_left = ep.side == crate::settings::EdgePanelSide::Left;
 
     let edge_anim = edge_anim.clamp(0.0, 1.0);
-    let (middle_glass, middle_pl) = if edge_anim > 0.0 {
-        let full_g = layout::edge_panel_rect(mon.rect, side_left, widths.middle, ep.handle_offset_y, unit);
-        let full_pl = layout::edge_panel_placement(full_g, mon.rect, side_left, unit, shadow);
-        (full_g, full_pl)
-    } else {
-        let g = layout::edge_handle_rect(mon.rect, side_left, ep.handle_width, ep.handle_height, ep.handle_offset_y, scale);
-        let pl = layout::top_pill_placement(g, mon.rect, scale, false);
-        (g, pl)
-    };
+    let full_g = layout::edge_panel_rect(mon.rect, side_left, widths.middle, ep.handle_offset_y, unit);
+    let handle_g = layout::edge_handle_rect(mon.rect, side_left, ep.handle_width, ep.handle_height, ep.handle_offset_y, scale);
+    // Keep a single stable swapchain window covering BOTH the expanded Edge Panel and the collapsed
+    // Edge Handle (even when the handle is taller than the expanded dock). Because the Win32 window
+    // never resizes on expand/collapse, DirectComposition never flashes on settle and height morphs smoothly.
+    let union_g = Rect::new(
+        full_g.left.min(handle_g.left),
+        full_g.top.min(handle_g.top),
+        full_g.right.max(handle_g.right),
+        full_g.bottom.max(handle_g.bottom),
+    );
+    let union_pl = layout::edge_panel_placement(union_g, mon.rect, side_left, unit, shadow);
+    let middle_glass = if edge_anim > 0.0 { full_g } else { handle_g };
+    let middle_pl = layout::Placement { window: union_pl.window, glass: middle_glass };
 
     let left_w = split_left_section_width(prefs.search);
     let expanded_w = left_w + layout::TOP_PILL_DIVIDER + widths.right.max(120.0);
@@ -611,24 +616,22 @@ fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, p
     let top_compact = top_compact.clamp(0.0, 1.0);
     let (idle_w, idle_h) = split_top_idle_dims(tp, top_compact);
     let top_rect = layout::top_pill_unified_rect(mon.rect, idle_w, idle_h, expanded_w, layout::SIDE_HEIGHT, top_anim, side_unit);
-    let top_pl = if top_anim > 0.0 {
-        // Keep a stable expanded swapchain window during the glide so only glass shape and hit region move at 120fps.
-        let full_rect = layout::top_pill_unified_rect(mon.rect, idle_w, idle_h, expanded_w, layout::SIDE_HEIGHT, 1.0, side_unit);
-        let full_pl = layout::top_pill_placement(full_rect, mon.rect, side_unit, shadow);
-        layout::Placement { window: full_pl.window, glass: top_rect }
-    } else if top_compact > 0.0 && top_compact < 1.0 {
-        // While morphing between Clock Pill and Edge Strip at rest, hold the larger idle swapchain bounds so glass never clips.
-        let full_rect = layout::top_pill_idle_rect(
-            mon.rect,
-            tp.idle_width.max(tp.edge_strip_width.clamp(48.0, 200.0)),
-            tp.idle_height.max(tp.edge_strip_height.clamp(4.0, 20.0)),
-            side_unit,
-        );
-        let full_pl = layout::top_pill_placement(full_rect, mon.rect, side_unit, shadow);
-        layout::Placement { window: full_pl.window, glass: top_rect }
-    } else {
-        layout::top_pill_placement(top_rect, mon.rect, side_unit, shadow)
-    };
+    // Keep a single stable swapchain window at the expanded pill bounds across idle, morph, and expanded
+    // states; `hit::set_region` and `glass.set_shape` clip both input and rendering strictly to `top_rect`,
+    // eliminating the 1-frame swapchain resize flicker when the Top Pill finishes contracting.
+    let max_idle_w = tp.idle_width.max(tp.edge_strip_width.clamp(48.0, 200.0));
+    let max_idle_h = tp.idle_height.max(tp.edge_strip_height.clamp(4.0, 20.0));
+    let full_top_rect = layout::top_pill_unified_rect(
+        mon.rect,
+        max_idle_w,
+        max_idle_h,
+        expanded_w.max(max_idle_w),
+        layout::SIDE_HEIGHT.max(max_idle_h),
+        1.0,
+        side_unit,
+    );
+    let full_top_pl = layout::top_pill_placement(full_top_rect, mon.rect, side_unit, shadow);
+    let top_pl = layout::Placement { window: full_top_pl.window, glass: top_rect };
 
     let islands = Islands { left: top_rect, middle: middle_glass, right: top_rect };
     let placements = Placements { left: top_pl, middle: middle_pl, right: top_pl };
@@ -697,6 +700,36 @@ pub fn edge_panel_anim(mon: MonId, cx: &App) -> Option<f32> {
         return None;
     }
     h.dock(mon).map(|d| d.edge_spring.value)
+}
+
+/// Exact device-pixel `[x, y, w, h]` of the collapsed Edge Handle inside the stable Middle island
+/// window, so `middle.rs` can smoothly interpolate both width AND height (including when the handle
+/// is taller than the expanded dock) with zero jump at settle.
+pub fn edge_handle_box_in_window(mon: MonId, cx: &App) -> Option<[f32; 4]> {
+    let h = cx.try_global::<Host>()?;
+    if !h.prefs.split_mode() {
+        return None;
+    }
+    let d = h.dock(mon)?;
+    let geo = d.geo?;
+    let (mon_info, _) = h.area_of(d)?;
+    let ep = h.prefs.edge_panel;
+    let side_left = ep.side == crate::settings::EdgePanelSide::Left;
+    let handle_g = layout::edge_handle_rect(
+        mon_info.rect,
+        side_left,
+        ep.handle_width,
+        ep.handle_height,
+        ep.handle_offset_y,
+        mon_info.scale(),
+    );
+    let win = geo.placement(Kind::Middle).window;
+    Some([
+        (handle_g.left - win.left) as f32,
+        (handle_g.top - win.top) as f32,
+        handle_g.width() as f32,
+        handle_g.height() as f32,
+    ])
 }
 
 /// Fast per-frame update for the split-mode Edge Panel or Top Pill inside its stable expanded swapchain window.
