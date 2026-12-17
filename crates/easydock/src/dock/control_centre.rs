@@ -959,6 +959,11 @@ impl CcView {
                 self.wifi = Some(w);
             }
             Ev::Bluetooth(b) => {
+                // Once Bluetooth hardware has been seen, keep the tile rather than letting a transient
+                // WinRT radio-enumeration miss hide it and shift the Control Center grid.
+                if !b.available && self.bluetooth.as_ref().is_some_and(|prev| prev.available) {
+                    return;
+                }
                 if self.bt_ask.is_some_and(|(on, _)| (b.power == RadioPower::On) == on) {
                     self.bt_ask = None;
                 }
