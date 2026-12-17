@@ -73,7 +73,7 @@ impl Category {
             Category::Layout => "Layout & Mode",
             Category::Appearance => "Appearance & Theme",
             Category::EdgePanel => "Apps Edge Panel",
-            Category::TopPill => "Top Pill & Menu Bar",
+            Category::TopPill => "Top Pill & EasyBar",
             Category::PowerStats => "EasyStats & Power",
             Category::System => "System & Behavior",
             Category::Help => "Help & Guide",
@@ -85,7 +85,7 @@ impl Category {
             Category::Layout => "Choose Classic Dock, Edge Panel + Top Pill, or macOS Menu Bar, and tune edge handle size.",
             Category::Appearance => "Theme, Translucent glass opacity, Seasonal Snow theme, icon size, and magnification.",
             Category::EdgePanel => "Configure apps, hover previews, places, and behavior on the Apps Edge Panel.",
-            Category::TopPill => "Switch between the floating Top Pill and full-width macOS Menu Bar, plus Search & Tray.",
+            Category::TopPill => "Switch between the floating Top Pill and edge-to-edge EasyBar, customize EasyBar theme, Search & Tray.",
             Category::PowerStats => "Control EasyStats Menus, EasyBattery (Lenovo Bypass/Conservation Mode), and EasyAwake.",
             Category::System => "EasyShell lifecycle, Windows Startup auto-launch, taskbar visibility, and animations.",
             Category::Help => "Complete guide to every feature in EasyShell, EasyStats Menus, EasyBattery, and EasyAwake.",
@@ -121,7 +121,8 @@ const SEARCH_INDEX: &[SearchHit] = &[
     SearchHit { category: Category::Appearance, title: "Seasonal Snow Theme", desc: "Enable or disable the seasonal snow cap decorations on dock islands.", keywords: "snow seasonal winter theme decorations cap frost", icon: L::CloudSnow },
     SearchHit { category: Category::Appearance, title: "Icon Size & Magnification", desc: "Adjust dock icon size and hover magnification scale.", keywords: "icon size magnify magnification zoom scale hover", icon: L::SlidersHorizontal },
     SearchHit { category: Category::EdgePanel, title: "Running Apps & Hover Previews", desc: "Show running windows, live window previews, and pinned places.", keywords: "apps previews hover window places folders trash downloads", icon: L::AppWindow },
-    SearchHit { category: Category::TopPill, title: "macOS Menu Bar Mode", desc: "Replace the floating Top Pill with a full-width macOS Menu Bar that reserves screen space.", keywords: "macos menu bar top bar appbar reserve space separate icons", icon: L::Monitor },
+    SearchHit { category: Category::TopPill, title: "EasyBar (Edge-to-Edge Menu Bar) & EasyBar Theme", desc: "Replace the floating Top Pill with a sharp edge-to-edge EasyBar with its own theme and separate CPU/Memory/Sensors/Battery icons.", keywords: "easybar macos menu bar top bar appbar reserve space separate icons theme", icon: L::Monitor },
+    SearchHit { category: Category::PowerStats, title: "Temperature Unit (°C / °F)", desc: "Switch temperature readouts between Celsius (°C) and Fahrenheit (°F) across EasyStats Menus and EasyBattery.", keywords: "temperature unit celsius fahrenheit c f temp degree", icon: L::Thermometer },
     SearchHit { category: Category::TopPill, title: "Top Pill Idle Style & Clock", desc: "Configure compact/medium/strip idle pill, clock, and notification dot.", keywords: "top pill island idle strip clock notification dot", icon: L::Clock },
     SearchHit { category: Category::TopPill, title: "Search Bar & EasyShell Start Menu", desc: "Configure search field/icon mode and EasyShell Start flyout.", keywords: "search bar start menu flyout tray icons", icon: L::Search },
     SearchHit { category: Category::PowerStats, title: "EasyBattery: Bypass / Conservation Mode (80%)", desc: "Enable or disable Lenovo Conservation / Bypass Charging directly without Lenovo Vantage.", keywords: "battery easybattery bypass conservation lenovo vantage charge limit 80 power heat protection 40", icon: L::ShieldCheck },
@@ -645,9 +646,29 @@ fn build_category(
                 card(
                     p,
                     L::Monitor,
-                    "macOS Menu Bar Mode",
-                    Some("Replace the floating Top Pill with a full-width top Menu Bar that reserves screen space (no window can go under or above it) with separate icons for every tool."),
+                    "EasyBar (Edge-to-Edge Top Bar)",
+                    Some("Replace the floating Top Pill with a sharp, edge-to-edge EasyBar that reserves top screen space and places CPU, Memory, Sensors, Battery, and EasyAwake as separate icons."),
                     sw("sa-macos-menubar", p, tp.menu_bar_mode, |st, v| st.dock_top_pill.menu_bar_mode = v),
+                ),
+                card(
+                    p,
+                    L::Palette,
+                    "EasyBar Theme",
+                    Some("Set an independent theme for EasyBar without changing the dock or Hub theme."),
+                    dropdown(
+                        "sa-easybar-theme",
+                        p,
+                        tp.menu_bar_theme,
+                        vec![
+                            (None, "Follow Shell Theme".into()),
+                            (Some(ThemePref::Dark), "Dark".into()),
+                            (Some(ThemePref::Light), "Light".into()),
+                            (Some(ThemePref::Black), "Black (OLED)".into()),
+                            (Some(ThemePref::Translucent), "Translucent".into()),
+                            (Some(ThemePref::Acrylic), "Acrylic".into()),
+                        ],
+                        |st, v| st.dock_top_pill.menu_bar_theme = v,
+                    ),
                 ),
                 card(
                     p,
@@ -796,6 +817,22 @@ fn build_category(
                         rf_win::sysstatus::toggles::set_awake(!awake);
                         cx.refresh_windows();
                     }),
+                ),
+                card(
+                    p,
+                    L::Thermometer,
+                    "Temperature Unit",
+                    Some("Choose Celsius (°C) or Fahrenheit (°F) for CPU, GPU, Sensors, Battery temperature, and Heat Guard."),
+                    dropdown(
+                        "sa-temp-unit",
+                        p,
+                        s.temp_unit_fahrenheit,
+                        vec![
+                            (false, "Celsius (°C)".into()),
+                            (true, "Fahrenheit (°F)".into()),
+                        ],
+                        |st, v| st.temp_unit_fahrenheit = v,
+                    ),
                 ),
                 card(
                     p,

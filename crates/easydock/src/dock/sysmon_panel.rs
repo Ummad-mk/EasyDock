@@ -33,6 +33,15 @@ const CARD_W: f32 = 368.0;
 const CARD_H: f32 = 620.0;
 const HISTORY_LEN: usize = 48;
 pub(super) const HEAT_LIMIT_C: f32 = 40.0;
+
+pub(super) fn format_temp(temp_c: f32, fahrenheit: bool, with_unit: bool) -> String {
+    let v = if fahrenheit { temp_c * 9.0 / 5.0 + 32.0 } else { temp_c };
+    match (fahrenheit, with_unit) {
+        (true, true) => format!("{v:.0}°F"),
+        (false, true) => format!("{v:.0}°C"),
+        (_, false) => format!("{v:.0}°"),
+    }
+}
 const HEAT_RESUME_C: f32 = 38.0;
 const CLICK_WATCH_EVERY: Duration = Duration::from_millis(45);
 const REFRESH_EVERY: Duration = Duration::from_secs(1);
@@ -183,8 +192,19 @@ pub fn toggle(mon: MonId, cx: &mut App) {
     }
 }
 
-/// Opens EasyStats Menus directly on a specific tab (used by the macOS Menu Bar EasyBattery icon).
+/// Opens EasyStats Menus directly on a specific tab (toggles closed if already open on that same tab).
 pub fn open_tab(mon: MonId, tab: Tab, cx: &mut App) {
+    if is_shown(cx) {
+        let same = cx
+            .try_global::<SysMonHost>()
+            .and_then(|h| h.handle)
+            .and_then(|handle| handle.update(cx, |v, _, _| v.tab == tab).ok())
+            .unwrap_or(false);
+        if same {
+            hide(cx);
+            return;
+        }
+    }
     show(mon, Some(tab), cx);
 }
 
@@ -739,11 +759,11 @@ fn compact_core_rings(cores: &[u8]) -> Vec<u8> {
 
 // ---------------------------------------------------------------- Tab Views
 
-fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
     let cpu_right = match (s.cpu_ghz, s.cpu_temp_c) {
-        (Some(g), Some(t)) => format!("{g:.2} GHz, {:.0}°", t),
+        (Some(g), Some(t)) => format!("{g:.2} GHz, {}", format_temp(t, fahrenheit, false)),
         (Some(g), None) => format!("{g:.2} GHz"),
-        (None, Some(t)) => format!("{:.0}°", t),
+        (None, Some(t)) => format_temp(t, fahrenheit, false),
         (None, None) => format!("{}%", s.cpu_pct),
     };
 
@@ -758,7 +778,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fg: Hsla, track: Hsla
     };
 
     let gpu_util = s.gpu_util_pct.unwrap_or(s.gpu_pct);
-    let gpu_tmp_str = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format!("{:.0}°", t));
+    let gpu_tmp_str = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let gpu_tmp_frac = s.gpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let (fourth_val, fourth_lbl, fourth_frac) = if let Some(ghz) = s.gpu_ghz {
         (format!("{ghz:.2}"), "GHZ", (ghz / 2.5).clamp(0.0, 1.0))
@@ -950,12 +970,12 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
         .into_any_element()
 }
 
-fn render_sensors_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
-    let cpu_t = s.cpu_temp_c.map_or_else(|| "--".into(), |t| format!("{:.0}°", t));
+fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+    let cpu_t = s.cpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let cpu_f = s.cpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let cpu_sub = s.cpu_ghz.map_or_else(|| "CPU".into(), |g| format!("{g:.2}GHz"));
 
-    let gpu_t = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format!("{:.0}°", t));
+    let gpu_t = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let gpu_f = s.gpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let gpu_sub = s.gpu_ghz.map_or_else(|| format!("{}% MEM", s.gpu_pct), |g| format!("{g:.2}GHz"));
 
@@ -995,7 +1015,7 @@ fn render_sensors_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElem
                             h_flex()
                                 .gap(px(6.0))
                                 .items_center()
-                                .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child(format!("{:.0}°", sensor.temp_c)))
+                                .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child(format_temp(sensor.temp_c, fahrenheit, false)))
                                 .child(mini_ring(14.0, 2.2, frac, col, track)),
                         )
                 })),
@@ -1100,23 +1120,25 @@ impl Render for SysMonView {
             Tab::EasyBattery => "EasyBattery",
             _ => "EasyStats Menus",
         };
-        let (badge_rgb, badge_label) = if self.heat_tripped {
-            (RED_RGB, "Heat Guard 40°C")
+        let fahrenheit = cx.try_global::<crate::settings::Settings>().is_some_and(|st| st.temp_unit_fahrenheit);
+        let heat_guard_label = format!("Heat Guard {}", format_temp(HEAT_LIMIT_C, fahrenheit, true));
+        let (badge_rgb, badge_label): (u32, String) = if self.heat_tripped {
+            (RED_RGB, heat_guard_label)
         } else if self.top_up_force {
-            (AMBER_RGB, "Top Up Force")
+            (AMBER_RGB, "Top Up Force".into())
         } else if s.conservation.conservation_on {
-            (GREEN_RGB, "Bypass 80%")
+            (GREEN_RGB, "Bypass 80%".into())
         } else {
-            (sysmon::usage_color_rgb(peak), sysmon::usage_level_label(peak))
+            (sysmon::usage_color_rgb(peak), sysmon::usage_level_label(peak).into())
         };
         let mut badge_bg: Hsla = rgb(badge_rgb).into();
         badge_bg.a = 0.20;
         let badge_fg: Hsla = rgb(badge_rgb).into();
 
         let body = match self.tab {
-            Tab::Cpu => render_cpu_tab(s, &self.cpu_history, fg, track, sep),
+            Tab::Cpu => render_cpu_tab(s, &self.cpu_history, fahrenheit, fg, track, sep),
             Tab::Memory => render_memory_tab(s, fg, track, sep),
-            Tab::Sensors => render_sensors_tab(s, fg, track, sep),
+            Tab::Sensors => render_sensors_tab(s, fahrenheit, fg, track, sep),
             Tab::EasyBattery => super::easybattery_view::render(
                 super::easybattery_view::BatteryViewState {
                     snap: s,
@@ -1126,7 +1148,7 @@ impl Render for SysMonView {
                     heat_protection: self.heat_protection,
                     heat_tripped: self.heat_tripped,
                     top_up_force: self.top_up_force,
-                    status_note: self.status_note.as_deref(),
+                    fahrenheit,
                 },
                 fg,
                 chip_bg,

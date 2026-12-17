@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::dock::sysmon::{ConservationState, Snapshot};
 
-use super::sysmon_panel::{AMBER_RGB, CYAN_RGB, GREEN_RGB, HEAT_LIMIT_C, RED_RGB, SysMonView, ring_gauge, toggle_pill};
+use super::sysmon_panel::{AMBER_RGB, CYAN_RGB, GREEN_RGB, HEAT_LIMIT_C, RED_RGB, SysMonView, format_temp, ring_gauge, toggle_pill};
 
 pub struct BatteryViewState<'a> {
     pub snap: &'a Snapshot,
@@ -18,7 +18,7 @@ pub struct BatteryViewState<'a> {
     pub heat_protection: bool,
     pub heat_tripped: bool,
     pub top_up_force: bool,
-    pub status_note: Option<&'a str>,
+    pub fahrenheit: bool,
 }
 
 /// Three genuinely separated curved glass Sankey ribbons fanning from the Laptop node into
@@ -155,20 +155,21 @@ pub fn render(
     } else {
         format!("{total_w:.1} W")
     };
-    let flow_sub: &'static str = if !b.present {
-        "No Battery"
+    let heat_limit_str = format_temp(HEAT_LIMIT_C, st.fahrenheit, true);
+    let flow_sub: String = if !b.present {
+        "No Battery".into()
     } else if st.heat_tripped {
-        "Heat Guard ≥40°C"
+        format!("Heat Guard ≥{heat_limit_str}")
     } else if st.top_up_force {
-        "Force Charging"
+        "Force Charging".into()
     } else if cons_on && b.on_ac && !b.charging && !b.discharging {
-        "Bypass Active"
+        "Bypass Active".into()
     } else if b.charging {
-        "Charging"
+        "Charging".into()
     } else if b.discharging {
-        "Discharging"
+        "Discharging".into()
     } else {
-        "AC Power"
+        "AC Power".into()
     };
 
     let gpu_w = s.gpu_power_w.unwrap_or((total_w * 0.14).max(0.0));
@@ -176,7 +177,10 @@ pub fn render(
     let cpu_w = (total_w - gpu_w).max(0.0) * cpu_share;
     let other_w = (total_w - gpu_w - cpu_w).max(0.0);
 
-    let bat_temp_str = b.temp_c.map_or_else(|| "--°C".into(), |t| format!("{t:.0}°C"));
+    let bat_temp_str = b.temp_c.map_or_else(
+        || if st.fahrenheit { "--°F".into() } else { "--°C".into() },
+        |t| format_temp(t, st.fahrenheit, true),
+    );
     let bat_temp_hot = b.temp_c.is_some_and(|t| t >= HEAT_LIMIT_C);
     let heat_col_rgb = if st.heat_tripped {
         RED_RGB
@@ -570,7 +574,7 @@ pub fn render(
                                     .gap(px(6.0))
                                     .items_center()
                                     .child(Icon::new(L::Thermometer).size(px(13.0)).text_color(rgb(heat_col_rgb)))
-                                    .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format!("Heat Guard 40°C ({bat_temp_str})"))),
+                                    .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format!("Heat Guard {heat_limit_str} ({bat_temp_str})"))),
                             )
                             .child(toggle_pill(st.heat_protection, heat_col_rgb, track)),
                     )
