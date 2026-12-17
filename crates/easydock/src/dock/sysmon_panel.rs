@@ -595,18 +595,14 @@ impl Render for SysMonView {
         let (pal, _) = host::frame_palette(&self.island, window);
         let fallback = self.glass.as_ref().is_none_or(|g| g.fallback());
         let dark = pal.mix < 0.5;
-        let bg: Hsla = if fallback {
-            pal.fallback_fill().hsla()
-        } else if dark {
-            rgba(0x101318C4).into()
-        } else {
-            rgba(0xF8FAFCC8).into()
-        };
-        let border: Hsla = if dark { rgba(0xFFFFFF2A).into() } else { rgba(0x0000001E).into() };
+        // Match Control Center, Calendar, and Notifications using the exact shared `dock_panel_fill`
+        // and palette surface tokens so System Monitor shares the active Translucent/Acrylic/Solid theme.
+        let bg = glass_watch::dock_panel_fill(dark, fallback);
+        let border = pal.separator().hsla();
         let track: Hsla = if dark { rgba(0xFFFFFF1C).into() } else { rgba(0x00000016).into() };
-        let chip_bg: Hsla = if dark { rgba(0xFFFFFF10).into() } else { rgba(0x0000000C).into() };
-        let inspector_bg: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000D).into() };
-        let close_hover: Hsla = if dark { rgba(0xFFFFFF1E).into() } else { rgba(0x00000016).into() };
+        let chip_bg = pal.field_fill().hsla();
+        let inspector_bg = pal.field_fill().hsla();
+        let close_hover = pal.hover_fill().hsla();
         let fg = pal.text().hsla();
 
         let s = &self.snap;
