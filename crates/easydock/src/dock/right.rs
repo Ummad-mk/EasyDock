@@ -1115,13 +1115,18 @@ impl Render for RightIsland {
         } else {
             None
         };
-        let (pal, bar_bg_override): (super::look::Palette, Option<Hsla>) = match bar_theme_override {
-            Some(crate::settings::ThemePref::Light) => (super::look::Palette { mix: 1.0, ..pal }, Some(rgba(0xF5F5F7EB).into())),
-            Some(crate::settings::ThemePref::Dark) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgba(0x18181BEB).into())),
-            Some(crate::settings::ThemePref::Black) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgba(0x000000FF).into())),
-            Some(crate::settings::ThemePref::Translucent) => (pal, Some(if pal.mix < 0.5 { rgba(0x14141888).into() } else { rgba(0xF5F5F788).into() })),
-            Some(crate::settings::ThemePref::Acrylic) => (pal, Some(if pal.mix < 0.5 { rgba(0x1C1C22B8).into() } else { rgba(0xF5F5F7B8).into() })),
-            _ => (pal, None),
+        let (pal, bar_bg_override): (super::look::Palette, Option<Hsla>) = if menu_bar {
+            match bar_theme_override {
+                Some(crate::settings::ThemePref::Light) => (super::look::Palette { mix: 1.0, ..pal }, Some(rgba(0xF5F5F7FF).into())),
+                Some(crate::settings::ThemePref::Dark) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgba(0x18181BFF).into())),
+                Some(crate::settings::ThemePref::Black) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgba(0x000000FF).into())),
+                Some(crate::settings::ThemePref::Translucent) => (pal, Some(if pal.mix < 0.5 { rgba(0x14141888).into() } else { rgba(0xF5F5F788).into() })),
+                Some(crate::settings::ThemePref::Acrylic) => (pal, Some(if pal.mix < 0.5 { rgba(0x1C1C22B8).into() } else { rgba(0xF5F5F7B8).into() })),
+                // Solid by default for best performance (rf_glass detached on EasyBar unless Translucent/Acrylic is selected).
+                _ => (pal, Some(if pal.mix < 0.5 { rgba(0x141418FF).into() } else { rgba(0xF5F5F7FF).into() })),
+            }
+        } else {
+            (pal, None)
         };
         let hover = pal.hover_fill().hsla();
         let pressed = pal.pressed_fill().hsla();

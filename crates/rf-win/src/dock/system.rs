@@ -432,8 +432,20 @@ impl DockSystem {
         let m = primary_monitor()?;
         let shared = self.shared.lock().unwrap_or_else(|p| p.into_inner());
         let band = edge_band().or(shared.band).or(own_band());
-        // The active band may still belong to the previous edge during a change.
-        let edge = band.map_or(shared.edge, |b| if b.width() < b.height() { DockEdge::Right } else { DockEdge::Bottom });
+        // Infer the active band's actual edge from its position relative to the monitor rect.
+        let edge = band.map_or(shared.edge, |b| {
+            if b.width() < b.height() {
+                if (b.left - m.rect.left).abs() <= (m.rect.right - b.right).abs() {
+                    DockEdge::Left
+                } else {
+                    DockEdge::Right
+                }
+            } else if (b.top - m.rect.top).abs() <= (m.rect.bottom - b.bottom).abs() {
+                DockEdge::Top
+            } else {
+                DockEdge::Bottom
+            }
+        });
         Some((m, placement_area_on_edge(m.work, band, m.rect, edge)))
     }
 

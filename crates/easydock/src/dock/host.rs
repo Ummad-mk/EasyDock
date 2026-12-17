@@ -175,6 +175,20 @@ impl Prefs {
         self.split_mode() && self.top_pill.menu_bar_mode
     }
 
+    /// Whether EasyBar is using a live-glass theme (`Translucent` or `Acrylic`); solid themes detach `rf_glass` for zero overhead.
+    pub fn menu_bar_uses_glass(&self) -> bool {
+        self.menu_bar_mode()
+            && matches!(
+                self.top_pill.menu_bar_theme,
+                Some(crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic)
+            )
+    }
+
+    /// Whether `Kind::Right` should detach `rf_glass` (`plain` mode).
+    pub fn right_is_plain(&self) -> bool {
+        self.opaque || (self.menu_bar_mode() && !self.menu_bar_uses_glass())
+    }
+
     /// Whether the dock keeps windows from going under it: never while it hides itself or in split Edge+TopPill mode
     /// (except in macOS Menu Bar mode, which reserves the top bar strip via AppBar).
     pub fn reserves(&self) -> bool {
@@ -1420,6 +1434,7 @@ pub fn request_layout(cx: &mut App) {
         let Some(dock) = host.dock(id) else { continue };
         let Some(geo) = host.compute_geo(dock) else { continue };
         let menu_bar = host.prefs.menu_bar_mode();
+        let right_plain = host.prefs.right_is_plain();
         if let Some(dock) = host.dock_mut(id) {
             if let Some(c) = content {
                 dock.content = c;
@@ -1431,7 +1446,9 @@ pub fn request_layout(cx: &mut App) {
                 let pl = geo.placement(p.kind);
                 let own = p.kind != Kind::Middle;
                 if p.kind == Kind::Right {
-                    p.glass.borrow_mut().set_square(menu_bar);
+                    let mut g = p.glass.borrow_mut();
+                    g.set_square(menu_bar);
+                    g.set_plain(right_plain);
                 }
                 if own {
                     p.glass.borrow_mut().set_shape(lowered_on_edge(pl.glass_in_window(), drop, edge));
@@ -1840,6 +1857,10 @@ pub(super) fn apply_secondary_bands(cx: &mut App) {
                 .filter_map(|d| {
                     let name = d.name.clone()?;
                     let (scale, size) = host.scale_size_of(d)?;
+                    if host.prefs.menu_bar_mode() {
+                        let thickness = (MENU_BAR_HEIGHT * scale).round().max(24.0) as i32;
+                        return Some((name, thickness));
+                    }
                     let unit = rf_win::dock::size::unit(scale, size);
                     let side_unit = host.scale_side_size_of(d).map_or(unit, |(s, z)| rf_win::dock::size::unit(s, z));
                     Some((name, band_thickness_for(unit, side_unit, host.prefs.position == DockEdge::Right, super::thin::band_is_thin_on(d.id, cx))))
@@ -2186,7 +2207,8 @@ fn setup_jobs(dock: &Dock, geo: &Geo) -> Vec<Setup> {
             let pl = geo.placement(p.kind);
             let unit = if p.kind == Kind::Middle { geo.unit } else { geo.side_unit };
             if p.kind == Kind::Right {
-                p.glass.borrow_mut().set_square(is_bar);
+                let mut g = p.glass.borrow_mut();
+                g.set_square(is_bar);
             }
             p.glass.borrow_mut().set_shape(pl.glass_in_window());
             let parts = if p.kind == Kind::Right && is_bar {
@@ -2566,16 +2588,17 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
     let mut compact_vis: Vec<(MonId, f32)> = Vec::new();
 
     let Some(h) = host_mut(cx) else { return None };
+    let menu_bar = h.prefs.menu_bar_mode();
     let mut needs_fast_poll = false;
     for (id, mon_handle, mon_rect, geo) in snapshots {
         let Some(d) = h.docks.iter_mut().find(|d| d.id == id) else { continue };
         let Some(geo) = geo else { continue };
         let is_active = id == active;
-        if d.edge_open || d.top_pill_open || d.edge_spring.value > 0.0 || d.top_spring.value > 0.0 {
+        if d.edge_open || d.edge_spring.value > 0.0 || (!menu_bar && (d.top_pill_open || d.top_spring.value > 0.0)) {
             needs_fast_poll = true;
         }
 
-        if !d.top_pill_open && d.top_spring.value <= 0.001 {
+        if !menu_bar && !d.top_pill_open && d.top_spring.value <= 0.001 {
             if tp.idle_style == crate::settings::TopPillIdleStyle::Adaptive
                 && now_ms.saturating_sub(d.top_last_max_check_ms) >= 500
             {
@@ -2639,42 +2662,44 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
             }
         }
 
-        // 2. Unified Top-Center Pill (Kind::Right): test against the adaptive compact idle rect while closed, and expanded pill while open.
-        let (idle_w, idle_h) = split_top_idle_dims(tp, d.compact_spring.value);
-        let rg = if d.top_pill_open {
-            geo.glass(Kind::Right)
-        } else {
-            layout::top_pill_idle_rect(mon_rect, idle_w, idle_h, geo.side_unit)
-        };
-        let top_min_x = rg.left - if d.top_pill_open { 14 } else { 10 };
-        let top_max_x = rg.right + if d.top_pill_open { 14 } else { 10 };
-        let top_min_y = mon_rect.top;
-        let top_max_y = if d.top_pill_open { rg.bottom + 16 } else { (rg.bottom + 9).max(mon_rect.top + 15) };
-        let top_hot = cx_px >= top_min_x && cx_px <= top_max_x && cy_px >= top_min_y && cy_px <= top_max_y;
-        if cx_px >= top_min_x - 72 && cx_px <= top_max_x + 72 && cy_px >= top_min_y && cy_px <= top_max_y + 72 {
-            needs_fast_poll = true;
-        }
-        let top_kept = top_busy && is_active;
-        if !d.top_pill_open {
-            if top_hot || top_kept {
-                let since = *d.top_hover_since.get_or_insert(now);
-                if top_kept || now.duration_since(since) >= top_open_delay {
-                    d.top_pill_open = true;
-                    d.top_hover_since = None;
-                    d.top_leave_since = None;
-                    top_vis.push((id, true));
-                }
+        // 2. Unified Top-Center Pill (Kind::Right): skip completely in EasyBar mode (EasyBar is permanently open and never collapses).
+        if !menu_bar {
+            let (idle_w, idle_h) = split_top_idle_dims(tp, d.compact_spring.value);
+            let rg = if d.top_pill_open {
+                geo.glass(Kind::Right)
             } else {
-                d.top_hover_since = None;
+                layout::top_pill_idle_rect(mon_rect, idle_w, idle_h, geo.side_unit)
+            };
+            let top_min_x = rg.left - if d.top_pill_open { 14 } else { 10 };
+            let top_max_x = rg.right + if d.top_pill_open { 14 } else { 10 };
+            let top_min_y = mon_rect.top;
+            let top_max_y = if d.top_pill_open { rg.bottom + 16 } else { (rg.bottom + 9).max(mon_rect.top + 15) };
+            let top_hot = cx_px >= top_min_x && cx_px <= top_max_x && cy_px >= top_min_y && cy_px <= top_max_y;
+            if cx_px >= top_min_x - 72 && cx_px <= top_max_x + 72 && cy_px >= top_min_y && cy_px <= top_max_y + 72 {
+                needs_fast_poll = true;
             }
-        } else if top_hot || top_kept {
-            d.top_leave_since = None;
-        } else {
-            let since = *d.top_leave_since.get_or_insert(now);
-            if now.duration_since(since) >= top_close_delay {
-                d.top_pill_open = false;
+            let top_kept = top_busy && is_active;
+            if !d.top_pill_open {
+                if top_hot || top_kept {
+                    let since = *d.top_hover_since.get_or_insert(now);
+                    if top_kept || now.duration_since(since) >= top_open_delay {
+                        d.top_pill_open = true;
+                        d.top_hover_since = None;
+                        d.top_leave_since = None;
+                        top_vis.push((id, true));
+                    }
+                } else {
+                    d.top_hover_since = None;
+                }
+            } else if top_hot || top_kept {
                 d.top_leave_since = None;
-                top_vis.push((id, false));
+            } else {
+                let since = *d.top_leave_since.get_or_insert(now);
+                if now.duration_since(since) >= top_close_delay {
+                    d.top_pill_open = false;
+                    d.top_leave_since = None;
+                    top_vis.push((id, false));
+                }
             }
         }
     }
@@ -2760,11 +2785,12 @@ fn apply_theme_effects(cx: &mut App) {
 fn apply_opaque(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
     let on = host.prefs.opaque;
+    let right_plain = host.prefs.right_is_plain();
     super::look::set_plain(on);
-    let glasses: Vec<Rc<RefCell<IslandGlass>>> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| p.glass.clone())).collect();
+    let glasses: Vec<(Kind, Rc<RefCell<IslandGlass>>)> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| (p.kind, p.glass.clone()))).collect();
     cx.spawn(async move |cx| {
-        for g in glasses {
-            g.borrow_mut().set_plain(on);
+        for (kind, g) in glasses {
+            g.borrow_mut().set_plain(if kind == Kind::Right { right_plain } else { on });
         }
         let _ = cx.update(|cx| {
             crate::shell::cover::refresh_dock_windows(cx);
@@ -3548,14 +3574,24 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                     if host.prefs.split_mode() && p.kind == Kind::Left {
                         continue;
                     }
+                    if p.kind == Kind::Right && host.prefs.right_is_plain() {
+                        continue;
+                    }
                     changed |= p.glass.borrow_mut().poll_tone(now);
                 }
+                let menu_bar = host.prefs.menu_bar_mode();
                 let idle_split = host.prefs.split_mode()
-                    && host.docks.iter().all(|d| !d.edge_open && !d.top_pill_open);
+                    && host.docks.iter().all(|d| !d.edge_open && (menu_bar || !d.top_pill_open));
                 if changed {
                     crate::shell::cover::refresh_dock_windows(cx);
                 }
-                Some(if idle_split { Duration::from_millis(600) } else { TONE_EVERY })
+                Some(if menu_bar {
+                    Duration::from_millis(1000)
+                } else if idle_split {
+                    Duration::from_millis(600)
+                } else {
+                    TONE_EVERY
+                })
             });
             let Some(next) = next else { break };
             wait = next;
