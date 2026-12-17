@@ -151,9 +151,15 @@ fn push_history(hist: &mut VecDeque<(u8, u8)>, user: u8, sys: u8) {
 }
 
 /// Evaluates 40°C Heat Protection: pauses charging (enables Lenovo Bypass/Conservation)
-/// when battery temp >= 40°C unless Top Up force-charging is turned ON.
+/// ONLY when a genuine hardware SMBus battery temperature sensor reads >= 40°C (never from an ACPI chassis fallback)
+/// and Top Up force-charging is OFF.
 fn enforce_heat_protection(st: &mut SysMonHost, snap: &mut Snapshot) -> Option<String> {
+    if !snap.battery.temp_from_hardware {
+        st.heat_tripped = false;
+        return None;
+    }
     let Some(temp_c) = snap.battery.temp_c else {
+        st.heat_tripped = false;
         return None;
     };
     if !st.heat_protection {
@@ -170,7 +176,7 @@ fn enforce_heat_protection(st: &mut SysMonHost, snap: &mut Snapshot) -> Option<S
         if snap.conservation.supported && !snap.conservation.conservation_on {
             if let Ok(next) = sysmon::set_conservation(true) {
                 snap.conservation = next;
-                return Some(format!("Heat Protection ({temp_c:.0}°C â‰¥ 40°C): charging paused via Bypass"));
+                return Some(format!("Heat Protection ({temp_c:.0}°C ≥ 40°C): charging paused via Bypass"));
             }
         }
     } else if temp_c <= HEAT_RESUME_C {
@@ -422,7 +428,7 @@ pub(super) struct SysMonView {
     island: Rc<RefCell<IslandGlass>>,
     snap: Snapshot,
     cpu_history: VecDeque<(u8, u8)>,
-    tab: Tab,
+    pub(super) tab: Tab,
     pub(super) battery_flow_expanded: bool,
     pub(super) battery_details_open: bool,
     awake_on: bool,

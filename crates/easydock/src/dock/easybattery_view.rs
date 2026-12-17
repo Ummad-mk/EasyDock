@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::dock::sysmon::{ConservationState, Snapshot};
 
-use super::sysmon_panel::{AMBER_RGB, CYAN_RGB, GREEN_RGB, HEAT_LIMIT_C, RED_RGB, SysMonView, format_temp, ring_gauge, toggle_pill};
+use super::sysmon_panel::{AMBER_RGB, CYAN_RGB, GREEN_RGB, HEAT_LIMIT_C, RED_RGB, SysMonView, Tab, format_temp, ring_gauge, toggle_pill};
 
 pub struct BatteryViewState<'a> {
     pub snap: &'a Snapshot,
@@ -23,7 +23,7 @@ pub struct BatteryViewState<'a> {
 
 /// Three genuinely separated curved glass Sankey ribbons fanning from the Laptop node into
 /// CPU (top), Display/GPU (thin middle), and Other (bottom), matching Screenshot 3.
-fn sankey_ribbons(cpu_w: f32, gpu_w: f32, other_w: f32, fg: Hsla, dark: bool) -> impl IntoElement {
+fn sankey_ribbons(top_lbl: String, mid_lbl: String, bot_lbl: String, fg: Hsla, dark: bool) -> impl IntoElement {
     let ribbon_fill: Hsla = if dark { rgba(0x7CB3FF42).into() } else { rgba(0x3B82F632).into() };
     let rim_col: Hsla = if dark { rgba(0xFFFFFF44).into() } else { rgba(0x00000024).into() };
 
@@ -111,9 +111,9 @@ fn sankey_ribbons(cpu_w: f32, gpu_w: f32, other_w: f32, fg: Hsla, dark: bool) ->
                 .justify_between()
                 .py(px(14.0))
                 .items_center()
-                .child(div().text_size(px(11.0)).font_weight(FontWeight::BOLD).text_color(fg).child(format!("{cpu_w:.1} W")))
-                .child(div().text_size(px(9.5)).font_weight(FontWeight::BOLD).text_color(fg).child(format!("{gpu_w:.2} W")))
-                .child(div().text_size(px(11.0)).font_weight(FontWeight::BOLD).text_color(fg).child(format!("{other_w:.1} W"))),
+                .child(div().text_size(px(11.0)).font_weight(FontWeight::BOLD).text_color(fg).child(top_lbl))
+                .child(div().text_size(px(9.5)).font_weight(FontWeight::BOLD).text_color(fg).child(mid_lbl))
+                .child(div().text_size(px(11.0)).font_weight(FontWeight::BOLD).text_color(fg).child(bot_lbl)),
         )
 }
 
@@ -148,10 +148,11 @@ pub fn render(
     let slider_fill: Hsla = if dark { rgba(0xFFFFFF2E).into() } else { rgba(0x00000022).into() };
 
     let total_w = b.power_w.abs();
-    let flow_main = if !b.present {
+    let on_ac_bypass = b.present && b.on_ac && total_w < 0.1;
+    let flow_main: String = if !b.present {
         "AC Power".into()
-    } else if cons_on && b.on_ac && !b.charging && !b.discharging {
-        "0.0 W".into()
+    } else if on_ac_bypass {
+        "AC → Sys".into()
     } else {
         format!("{total_w:.1} W")
     };
@@ -172,16 +173,25 @@ pub fn render(
         "AC Power".into()
     };
 
-    let gpu_w = s.gpu_power_w.unwrap_or((total_w * 0.14).max(0.0));
-    let cpu_share = ((f32::from(s.cpu_pct.max(12)) / 100.0) * 0.65).clamp(0.25, 0.65);
-    let cpu_w = (total_w - gpu_w).max(0.0) * cpu_share;
-    let other_w = (total_w - gpu_w - cpu_w).max(0.0);
+    let (ribbon_top, ribbon_mid, ribbon_bot) = if on_ac_bypass {
+        let mid = s.gpu_power_w.map_or_else(|| format!("{}% GPU", s.gpu_util_pct.unwrap_or(s.gpu_pct)), |w| format!("{w:.1} W"));
+        (format!("{}% CPU", s.cpu_pct), mid, format!("{}% RAM", s.ram_pct))
+    } else {
+        let gpu_w = s.gpu_power_w.unwrap_or((total_w * 0.14).max(0.0));
+        let cpu_share = ((f32::from(s.cpu_pct.max(12)) / 100.0) * 0.65).clamp(0.25, 0.65);
+        let cpu_w = (total_w - gpu_w).max(0.0) * cpu_share;
+        let other_w = (total_w - gpu_w - cpu_w).max(0.0);
+        (format!("{cpu_w:.1} W"), format!("{gpu_w:.2} W"), format!("{other_w:.1} W"))
+    };
 
     let bat_temp_str = b.temp_c.map_or_else(
         || if st.fahrenheit { "--°F".into() } else { "--°C".into() },
-        |t| format_temp(t, st.fahrenheit, true),
+        |t| {
+            let formatted = format_temp(t, st.fahrenheit, true);
+            if b.temp_from_hardware { formatted } else { format!("~{formatted}") }
+        },
     );
-    let bat_temp_hot = b.temp_c.is_some_and(|t| t >= HEAT_LIMIT_C);
+    let bat_temp_hot = b.temp_from_hardware && b.temp_c.is_some_and(|t| t >= HEAT_LIMIT_C);
     let heat_col_rgb = if st.heat_tripped {
         RED_RGB
     } else if st.top_up_force && bat_temp_hot {
@@ -376,18 +386,29 @@ pub fn render(
                 .w_full()
                 .h(px(142.0))
                 .gap(px(7.0))
-                // Battery source capsule
+                // Battery source capsule (click to toggle Battery Details drawer)
                 .child(
                     div()
+                        .id("easybattery-source-btn")
                         .w(px(if st.expanded { 36.0 } else { 48.0 }))
                         .h_full()
                         .rounded(px(16.0))
                         .bg(glass_bg)
                         .border_1()
-                        .border_color(glass_rim)
+                        .border_color(if st.details_open { Hsla { a: 0.65, ..rgb(GREEN_RGB).into() } } else { glass_rim })
                         .flex()
                         .items_center()
                         .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(if dark { rgba(0xFFFFFF26) } else { rgba(0x00000018) }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|me, _, _, cx| {
+                                cx.stop_propagation();
+                                me.battery_details_open = !me.battery_details_open;
+                                cx.notify();
+                            }),
+                        )
                         .child(Icon::new(if b.charging { L::BatteryCharging } else { L::Battery }).size(px(18.0)).text_color(fg)),
                 )
                 // Center Power Flow block
@@ -450,15 +471,17 @@ pub fn render(
                             )
                         }),
                 )
-                // Expanded Curved Sankey Ribbons + 3 Right Icon Tiles
+                // Expanded Curved Sankey Ribbons + 3 Interactive Right Icon Tiles
                 .when(st.expanded, |d| {
-                    d.child(sankey_ribbons(cpu_w, gpu_w, other_w, fg, dark)).child(
+                    let tile_hover = if dark { rgba(0xFFFFFF26) } else { rgba(0x00000018) };
+                    d.child(sankey_ribbons(ribbon_top, ribbon_mid, ribbon_bot, fg, dark)).child(
                         v_flex()
                             .w(px(36.0))
                             .h_full()
                             .gap(px(8.0))
                             .child(
                                 div()
+                                    .id("easybattery-tile-cpu")
                                     .w_full()
                                     .h(px(52.0))
                                     .rounded(px(11.0))
@@ -468,10 +491,21 @@ pub fn render(
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(tile_hover))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|me, _, _, cx| {
+                                            cx.stop_propagation();
+                                            me.tab = Tab::Cpu;
+                                            cx.notify();
+                                        }),
+                                    )
                                     .child(Icon::new(L::Cpu).size(px(14.0)).text_color(rgb(CYAN_RGB))),
                             )
                             .child(
                                 div()
+                                    .id("easybattery-tile-display")
                                     .w_full()
                                     .h(px(22.0))
                                     .rounded(px(8.0))
@@ -481,10 +515,21 @@ pub fn render(
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(tile_hover))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|me, _, _, cx| {
+                                            cx.stop_propagation();
+                                            me.tab = Tab::Sensors;
+                                            cx.notify();
+                                        }),
+                                    )
                                     .child(Icon::new(L::Monitor).size(px(12.0)).text_color(rgb(AMBER_RGB))),
                             )
                             .child(
                                 div()
+                                    .id("easybattery-tile-other")
                                     .w_full()
                                     .flex_1()
                                     .rounded(px(11.0))
@@ -494,6 +539,16 @@ pub fn render(
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(tile_hover))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|me, _, _, cx| {
+                                            cx.stop_propagation();
+                                            me.tab = Tab::Memory;
+                                            cx.notify();
+                                        }),
+                                    )
                                     .child(div().text_size(px(13.0)).font_weight(FontWeight::BOLD).text_color(Hsla { a: 0.78, ..fg }).child("...")),
                             ),
                     )
@@ -574,7 +629,11 @@ pub fn render(
                                     .gap(px(6.0))
                                     .items_center()
                                     .child(Icon::new(L::Thermometer).size(px(13.0)).text_color(rgb(heat_col_rgb)))
-                                    .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format!("Heat Guard {heat_limit_str} ({bat_temp_str})"))),
+                                    .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(if b.temp_from_hardware {
+                                        format!("Heat Guard {heat_limit_str} ({bat_temp_str})")
+                                    } else {
+                                        format!("Heat Guard (No Battery Sensor · {bat_temp_str})")
+                                    })),
                             )
                             .child(toggle_pill(st.heat_protection, heat_col_rgb, track)),
                     )
