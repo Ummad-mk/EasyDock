@@ -421,7 +421,7 @@ impl RightIsland {
             let status = plan::status_block(buttons);
             return 2.0 * plan::SIDE_PAD + status + plan::CLOCK_H + self.tray_extra + if self.content.bell { plan::RIGHT_GAP + plan::BUTTON } else { 0.0 } + if self.mon.is_home() && show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 };
         }
-        let split_sysmon = if super::host::top_pill_anim(self.mon, cx).is_some() { plan::BUTTON + plan::RIGHT_GAP } else { 0.0 };
+        let split_sysmon = if super::host::top_pill_anim(self.mon, cx).is_some() { 2.0 * (plan::BUTTON + plan::RIGHT_GAP) } else { 0.0 };
         if self.mon.is_home() {
             plan::right_width_for(&self.lines, self.status_buttons(cx).len()) + self.tray_extra + split_sysmon + if show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 }
         } else {
@@ -1289,6 +1289,36 @@ impl Render for RightIsland {
                 .child(Icon::new(L::Gauge).size(px(16.0 * k)).text_color(fg))
         });
 
+        let awake_btn = top_pill.is_some().then(|| {
+            let awake_on = rf_win::sysstatus::toggles::is_awake();
+            let fg = pal.text().hsla();
+            let icon_col: Hsla = if awake_on { rgb(0xF59E0B).into() } else { fg };
+            let active_bg: Hsla = if awake_on { rgba(0xF59E0B30).into() } else { rgba(0x00000000).into() };
+            div()
+                .id("top-pill-easyawake-btn")
+                .mr(px(plan::RIGHT_GAP * k))
+                .w(px(plan::BUTTON * k))
+                .h(px(plan::BUTTON * k))
+                .rounded_full()
+                .bg(active_bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(if awake_on { active_bg } else { hover }))
+                .active(move |s| s.bg(pressed))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        let next = !rf_win::sysstatus::toggles::is_awake();
+                        rf_win::sysstatus::toggles::set_awake(next);
+                        cx.notify();
+                    }),
+                )
+                .child(Icon::new(L::Coffee).size(px(15.5 * k)).text_color(icon_col))
+        });
+
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         super::host::island_box(pal, fallback, k)
@@ -1318,6 +1348,7 @@ impl Render for RightIsland {
                 .items_center()
                 .children(unified_left)
                 .children(sysmon_btn)
+                .children(awake_btn)
                 .children(tray)
                 // the island's own buttons (`status_row` above), then the separator
                 .children(status_row)
