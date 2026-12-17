@@ -1014,7 +1014,10 @@ impl CcView {
                 self.dark = !self.dark;
                 toggles::set_dark(self.dark);
             }
-            Quick::Awake => toggles::set_awake(!toggles::is_awake()),
+            Quick::Awake => {
+                toggles::set_awake(!toggles::is_awake());
+                super::right::refresh_awake(cx);
+            }
             Quick::Power => {
                 if let Some(next) = self.power.map(toggles::next_mode)
                     && toggles::set_power_mode(next)

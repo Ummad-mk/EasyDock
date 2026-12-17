@@ -217,6 +217,12 @@ pub fn status_block(buttons: usize) -> f32 {
     if buttons == 0 { 0.0 } else { buttons as f32 * BUTTON + (buttons - 1) as f32 * RIGHT_GAP + RIGHT_SEP_GAP + SEPARATOR_WIDTH + RIGHT_SEP_GAP }
 }
 
+/// The keep-awake coffee button and the gap after it. With no other status buttons it also brings the separator the clock sits after,
+/// which those buttons would have brought themselves.
+pub fn awake_block(other_buttons: usize) -> f32 {
+    BUTTON + RIGHT_GAP + if other_buttons == 0 { RIGHT_SEP_GAP + SEPARATOR_WIDTH + RIGHT_SEP_GAP } else { 0.0 }
+}
+
 /// A secondary monitor's right island: the clock and, when there is room, the bell. The tray strip, the network and the volume buttons
 /// and the separator after them stay on the primary monitor's. Dock units.
 pub fn right_width_secondary(clock_width: f32, bell: bool) -> f32 {
@@ -440,6 +446,9 @@ mod tests {
         let c = clock_width(&lines);
         assert_eq!(right_width_secondary(c, true), SIDE_PAD + c + RIGHT_GAP + BUTTON + SIDE_PAD);
         assert_eq!(right_width(&lines) - right_width_secondary(c, true), BUTTON + RIGHT_GAP + BUTTON + RIGHT_SEP_GAP + SEPARATOR_WIDTH + RIGHT_SEP_GAP);
+        // the coffee button sits in front of the status buttons and only brings a separator when they did not
+        assert_eq!(awake_block(2), BUTTON + RIGHT_GAP);
+        assert_eq!(awake_block(0), BUTTON + RIGHT_GAP + RIGHT_SEP_GAP + SEPARATOR_WIDTH + RIGHT_SEP_GAP);
         // without the bell: the bell and its gap are what goes
         assert_eq!(right_width_secondary(c, true) - right_width_secondary(c, false), RIGHT_GAP + BUTTON);
     }

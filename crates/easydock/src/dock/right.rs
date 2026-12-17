@@ -416,16 +416,17 @@ impl RightIsland {
     /// The width the content needs now (logical px). The primary monitor's: the symbols, the clock and the bell, and the tray strip's
     /// room; a secondary monitor's: the clock and, when there is room, the bell.
     fn wanted_width(&self, cx: &App) -> f32 {
+        let buttons = self.status_buttons(cx).len();
+        let awake = plan::awake_block(buttons);
         if super::host::vertical(cx) {
-            let buttons = self.status_buttons(cx).len();
             let status = plan::status_block(buttons);
-            return 2.0 * plan::SIDE_PAD + status + plan::CLOCK_H + self.tray_extra + if self.content.bell { plan::RIGHT_GAP + plan::BUTTON } else { 0.0 } + if self.mon.is_home() && show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 };
+            return 2.0 * plan::SIDE_PAD + awake + status + plan::CLOCK_H + self.tray_extra + if self.content.bell { plan::RIGHT_GAP + plan::BUTTON } else { 0.0 } + if self.mon.is_home() && show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 };
         }
         let split_sysmon = if super::host::top_pill_anim(self.mon, cx).is_some() { plan::BUTTON + plan::RIGHT_GAP } else { 0.0 };
         if self.mon.is_home() {
-            plan::right_width_for(&self.lines, self.status_buttons(cx).len()) + self.tray_extra + split_sysmon + if show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 }
+            plan::right_width_for(&self.lines, buttons) + awake + self.tray_extra + split_sysmon + if show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 }
         } else {
-            plan::right_width_secondary(plan::clock_width(&self.lines), self.content.bell) + split_sysmon
+            plan::right_width_secondary(plan::clock_width(&self.lines), self.content.bell) + awake + split_sysmon
         }
     }
 
@@ -587,7 +588,11 @@ impl RightIsland {
     fn controls(&self, cx: &App) -> Vec<[f32; 4]> {
         let clock_width = if super::host::vertical(cx) { plan::CLOCK_H } else { plan::clock_width(&self.lines) };
         if self.mon.is_home() {
-            let mut c = super::empty::right_controls(clock_width, super::tray_strip::shape(cx), self.tray_extra, self.status_buttons(cx).len());
+            let shape = super::tray_strip::shape(cx);
+            let buttons = self.status_buttons(cx).len();
+            let mut c = super::empty::right_controls(clock_width, shape, self.tray_extra, buttons);
+            // the coffee button is drawn in front of the status buttons and is not one of these boxes (its own handlers take the click)
+            place_awake(&mut c, shape.map_or(0, |s| s.visible + usize::from(s.chevron)), buttons);
             // the "Show desktop" strip after the bell (the last box), the island's full height
             if show_desktop_on(cx)
                 && let Some(bell) = c.last().copied()
@@ -596,7 +601,9 @@ impl RightIsland {
             }
             c
         } else {
-            super::empty::right_controls_secondary(clock_width, self.content.bell)
+            let mut c = super::empty::right_controls_secondary(clock_width, self.content.bell);
+            place_awake(&mut c, 0, 0);
+            c
         }
     }
 
@@ -629,9 +636,14 @@ impl RightIsland {
         let (controls, first_button) = if self.mon.is_home() {
             let shape = super::tray_strip::shape(cx);
             let cells = shape.map_or(0, |s| s.visible + usize::from(s.chevron));
-            (super::empty::right_controls(clock_w, shape, self.tray_extra, self.status_buttons(cx).len()), cells)
+            let buttons = self.status_buttons(cx).len();
+            let mut controls = super::empty::right_controls(clock_w, shape, self.tray_extra, buttons);
+            place_awake(&mut controls, cells, buttons);
+            (controls, cells)
         } else {
-            (super::empty::right_controls_secondary(clock_w, self.content.bell), 0)
+            let mut controls = super::empty::right_controls_secondary(clock_w, self.content.bell);
+            place_awake(&mut controls, 0, 0);
+            (controls, 0)
         };
         let buttons = self.status_buttons(cx);
         let clock_ix = if self.mon.is_home() { first_button + buttons.len() } else { 0 };
@@ -695,6 +707,89 @@ fn run_status(which: Status, cx: &mut App) {
         Status::Language | Status::ImeMode => {}
         Status::Network | Status::Volume | Status::Battery => open_controls(cx),
     }
+}
+
+/// Moves the controls that sit after the tray by the coffee button drawn in front of them, so a click still lands on the clock,
+/// the bell and the status symbols. The coffee button is not a box here: its own handlers take the click, and Shift+right click
+/// falls through to the empty glass.
+fn place_awake(controls: &mut [[f32; 4]], tray_cells: usize, buttons: usize) {
+    let shift = plan::awake_block(buttons);
+    for b in controls.iter_mut().skip(tray_cells) {
+        b[0] += shift;
+    }
+}
+
+/// The coffee button changed, or a timed session may have ended: draw the islands and the control centre again, and once more when a
+/// timed session runs out. Deferred, because this is called from a click on one of those views.
+pub fn refresh_awake(cx: &mut App) {
+    cx.defer(|cx| {
+        paint_awake(cx);
+        let Some(ms) = rf_win::sysstatus::toggles::remaining_ms() else { return };
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_millis(ms.saturating_add(40))).await;
+            let _ = cx.update(paint_awake);
+        })
+        .detach();
+    });
+}
+
+fn paint_awake(cx: &mut App) {
+    for island in super::host::right_islands(cx) {
+        island.update(cx, |_, cx| cx.notify());
+    }
+    super::panel::redraw(rf_win::dock::panel::PanelId::CONTROL_CENTRE, cx);
+}
+
+/// The keep-awake coffee button. A click holds the screen on for the duration chosen last (indefinitely until one is chosen).
+/// A right click opens that list. Shift+right click falls through to the island's own menu.
+fn awake_button(pal: Palette, k: f32, vertical: bool, mon: MonId, glass: Rc<RefCell<IslandGlass>>, cx: &mut Context<RightIsland>) -> impl IntoElement {
+    let on = rf_win::sysstatus::toggles::is_awake();
+    let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
+    let accent: Hsla = gpui_kit::rgb(super::host::env_on(mon, cx).accent).into();
+    let icon = if on { accent } else { pal.text().hsla() };
+    let mut wash = accent;
+    wash.a = 0.22;
+    div()
+        .id("dock-awake")
+        .when(!vertical, |d| d.mr(px(plan::RIGHT_GAP * k)))
+        .when(vertical, |d| d.mb(px(plan::RIGHT_GAP * k)))
+        .size(px(plan::BUTTON * k))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8. * k))
+        .cursor_pointer()
+        .when(on, move |d| d.bg(wash))
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
+        .child(Icon::new(L::Coffee).size(px(STATUS_GLYPH * k)).text_color(icon))
+        .on_mouse_down(MouseButton::Left, cx.listener(move |_, _: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            super::tray_tip::press(cx);
+            rf_win::sysstatus::toggles::set_awake(!rf_win::sysstatus::toggles::is_awake());
+            refresh_awake(cx);
+        }))
+        .on_mouse_up(MouseButton::Right, cx.listener(move |_, ev: &MouseUpEvent, _, cx| {
+            if ev.modifiers.shift {
+                return;
+            }
+            cx.stop_propagation();
+            let Some((x, _)) = geo::cursor() else { return };
+            super::island_menu::open(
+                super::island_menu::MenuRequest {
+                    kind: Kind::Right,
+                    spot: super::island_menu::Spot::Awake,
+                    mon,
+                    offered: Vec::new(),
+                    tray: false,
+                    anchor_x: x as f32,
+                    glass: glass.clone(),
+                    ime: None,
+                },
+                cx,
+            );
+        }))
 }
 
 /// One of the island's own buttons as it looks; what it does is `run_status`, started by the island when a press ends on it
@@ -1113,9 +1208,9 @@ impl Render for RightIsland {
         let buttons = self.status_buttons(cx);
         let clock = v_flex()
             .id("dock-clock")
-            // (the gap after the separator that follows the buttons; without buttons there is no separator)
-            .when(!vertical, |d| d.ml(px(if buttons.is_empty() { 0.0 } else { plan::RIGHT_SEP_GAP } * k)).w(px(plan::clock_width(&self.lines) * k)))
-            .when(vertical, |d| d.mt(px(if buttons.is_empty() { 0.0 } else { plan::RIGHT_SEP_GAP } * k)).w_full())
+            // (the gap after the separator that follows the coffee button, and the status buttons when any are shown)
+            .when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(plan::clock_width(&self.lines) * k)))
+            .when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).w_full())
             .h(px(plan::CLOCK_H * k))
             .px(px(plan::CLOCK_PAD / 2.0 * k))
             .when(!vertical, |d| d.items_end()).when(vertical, |d| d.items_center())
@@ -1296,8 +1391,8 @@ impl Render for RightIsland {
             .when(top_pill.is_some(), |d| d.rounded_full())
             .children(snow)
             // a right click: the island's menu for what is under the pointer (`island_menu`; Shift+Right-click always opens the full
-            // glass menu; the controls are told from the glass by their boxes, `empty.rs::right_controls`, which mirror the row below
-            // in its order and distances: tray strip, the island's own buttons, separator, clock, bell; change one, change both)
+            // glass menu; the controls are told from the glass by their boxes, `empty.rs::right_controls`, shifted by the coffee button
+            // (`place_awake`): tray strip, status buttons, separator, clock, bell; change one, change both)
             .on_mouse_up(MouseButton::Right, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.right_click(ev.position, ev.modifiers.shift, cx)))
             // a double click there: the desktop (`left_down`)
             .on_mouse_down(MouseButton::Left, cx.listener(|me, ev: &MouseDownEvent, _, cx| me.left_down(ev.position, ev.click_count, cx)))
@@ -1319,11 +1414,10 @@ impl Render for RightIsland {
                 .children(unified_left)
                 .children(sysmon_btn)
                 .children(tray)
-                // the island's own buttons (`status_row` above), then the separator
+                .child(awake_button(pal, k, vertical, mon, self.glass.clone(), cx))
+                // the island's own buttons (`status_row` above), then the separator the coffee button sits in front of
                 .children(status_row)
-                .when(!buttons.is_empty(), |d| {
-                    d.child(div().when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).h(px(plan::RIGHT_SEP_HEIGHT * k))).when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).h(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).w(px(plan::RIGHT_SEP_HEIGHT * k))).bg(pal.separator().hsla()))
-                })
+                .child(div().when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).h(px(plan::RIGHT_SEP_HEIGHT * k))).when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).h(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).w(px(plan::RIGHT_SEP_HEIGHT * k))).bg(pal.separator().hsla()))
                 .child(clock)
                 .when(self.content.bell, |d| {
                     d.child(

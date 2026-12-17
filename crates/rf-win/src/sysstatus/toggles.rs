@@ -14,7 +14,9 @@
 //!   has no overlays (High performance, Ultimate) answers the reading with an error, and the button is left out too.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HMODULE, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -63,32 +65,142 @@ pub fn set_dark(dark: bool) {
 
 // ------------------------------------------------------------------ keep awake
 
+/// How long a keep-awake session runs. A click on the coffee button uses the one chosen last
+/// ([`preferred_span`]); the right-click menu picks one and starts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AwakeSpan {
+    /// Until the button is pressed again, or the dock exits.
+    Indefinite,
+    /// A fixed stretch, then the hold ends by itself.
+    Minutes(u16),
+}
+
+impl AwakeSpan {
+    /// The menu, in the order it is drawn. Indefinite is the default.
+    pub const CHOICES: [AwakeSpan; 8] = [
+        AwakeSpan::Indefinite,
+        AwakeSpan::Minutes(5),
+        AwakeSpan::Minutes(10),
+        AwakeSpan::Minutes(15),
+        AwakeSpan::Minutes(30),
+        AwakeSpan::Minutes(60),
+        AwakeSpan::Minutes(120),
+        AwakeSpan::Minutes(300),
+    ];
+
+    pub fn minutes(self) -> Option<u16> {
+        match self {
+            AwakeSpan::Indefinite => None,
+            AwakeSpan::Minutes(m) => Some(m),
+        }
+    }
+
+    /// The Turkish source string the menu shows (`easydock`'s `t!`).
+    pub fn label(self) -> &'static str {
+        match self {
+            AwakeSpan::Indefinite => "Süresiz (Varsayılan)",
+            AwakeSpan::Minutes(5) => "5 dakika",
+            AwakeSpan::Minutes(10) => "10 dakika",
+            AwakeSpan::Minutes(15) => "15 dakika",
+            AwakeSpan::Minutes(30) => "30 dakika",
+            AwakeSpan::Minutes(60) => "1 saat",
+            AwakeSpan::Minutes(120) => "2 saat",
+            AwakeSpan::Minutes(300) => "5 saat",
+            AwakeSpan::Minutes(_) => "Süresiz (Varsayılan)",
+        }
+    }
+}
+
+/// The row a menu ticks: the session that is running, or, when the PC may sleep, the duration the next click will use.
+pub fn checked_of(active: Option<AwakeSpan>, preferred: AwakeSpan) -> AwakeSpan {
+    active.unwrap_or(preferred)
+}
+
+struct Session {
+    tx: Sender<()>,
+    span: AwakeSpan,
+    gen: u64,
+    until: Option<Instant>,
+}
+
 /// The thread that holds the PC awake is told to let go by this sender being dropped.
-static AWAKE: Mutex<Option<Sender<()>>> = Mutex::new(None);
+static AWAKE: Mutex<Option<Session>> = Mutex::new(None);
+/// What a plain click starts. The menu writes it; it is not saved.
+static PREFERRED: Mutex<AwakeSpan> = Mutex::new(AwakeSpan::Indefinite);
+static AWAKE_GEN: AtomicU64 = AtomicU64::new(0);
 
 pub fn is_awake() -> bool {
     AWAKE.lock().map(|h| h.is_some()).unwrap_or(false)
 }
 
-/// The user pressed the button: holds the screen and the PC awake, or lets go.
+/// The session that is running, if the screen is being held on.
+pub fn active_span() -> Option<AwakeSpan> {
+    AWAKE.lock().ok().and_then(|h| h.as_ref().map(|s| s.span))
+}
+
+/// The duration a click on the coffee button will use.
+pub fn preferred_span() -> AwakeSpan {
+    PREFERRED.lock().map(|p| *p).unwrap_or(AwakeSpan::Indefinite)
+}
+
+/// The menu row that carries the tick.
+pub fn checked_span() -> AwakeSpan {
+    checked_of(active_span(), preferred_span())
+}
+
+/// Milliseconds left in a timed session. `None` while the PC may sleep, or while the hold has no end.
+pub fn remaining_ms() -> Option<u64> {
+    let until = AWAKE.lock().ok().and_then(|h| h.as_ref().and_then(|s| s.until))?;
+    Some(until.saturating_duration_since(Instant::now()).as_millis().min(u128::from(u64::MAX)) as u64)
+}
+
+/// The user pressed the button: holds the screen and the PC awake for [`preferred_span`], or lets go.
 pub fn set_awake(on: bool) {
-    let Ok(mut hold) = AWAKE.lock() else { return };
-    match (on, hold.is_some()) {
-        (true, false) => {
-            let (tx, rx) = channel::<()>();
-            let spawned = std::thread::Builder::new().name("rf-awake".into()).spawn(move || unsafe {
-                SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
-                // (until the sender goes)
+    if on {
+        activate(preferred_span());
+    } else {
+        release();
+    }
+}
+
+/// Starts a session for `span` and remembers it as what the next click uses. A session already running is replaced.
+pub fn activate(span: AwakeSpan) {
+    if let Ok(mut pref) = PREFERRED.lock() {
+        *pref = span;
+    }
+    release();
+    let (tx, rx) = channel::<()>();
+    let gen = AWAKE_GEN.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    let until = span.minutes().map(|m| Instant::now() + Duration::from_secs(u64::from(m) * 60));
+    {
+        let Ok(mut hold) = AWAKE.lock() else { return };
+        *hold = Some(Session { tx, span, gen, until });
+    }
+    let wait = span.minutes().map(|m| Duration::from_secs(u64::from(m) * 60));
+    let spawned = std::thread::Builder::new().name("rf-awake".into()).spawn(move || unsafe {
+        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+        let expired = match wait {
+            None => {
                 let _ = rx.recv();
-                SetThreadExecutionState(ES_CONTINUOUS);
-            });
-            match spawned {
-                Ok(_) => *hold = Some(tx),
-                Err(e) => log::warn!("awake: the thread did not start: {e}"),
+                false
             }
+            Some(d) => matches!(rx.recv_timeout(d), Err(std::sync::mpsc::RecvTimeoutError::Timeout)),
+        };
+        // (this thread's request only: a newer session's thread keeps its own)
+        SetThreadExecutionState(ES_CONTINUOUS);
+        if expired && let Ok(mut hold) = AWAKE.lock() && hold.as_ref().is_some_and(|s| s.gen == gen) {
+            *hold = None;
         }
-        (false, true) => *hold = None,
-        _ => {}
+    });
+    if let Err(e) = spawned {
+        log::warn!("awake: the thread did not start: {e}");
+        release();
+    }
+}
+
+fn release() {
+    if let Ok(mut hold) = AWAKE.lock() {
+        *hold = None;
     }
 }
 
@@ -171,6 +283,17 @@ mod tests {
     fn dark_mode_is_the_two_values_windows_writes() {
         assert_eq!(theme_values(true), [("AppsUseLightTheme", 0), ("SystemUsesLightTheme", 0)]);
         assert_eq!(theme_values(false), [("AppsUseLightTheme", 1), ("SystemUsesLightTheme", 1)]);
+    }
+
+    #[test]
+    fn the_menu_ticks_the_session_that_is_running_and_otherwise_the_next_click() {
+        assert_eq!(checked_of(None, AwakeSpan::Indefinite), AwakeSpan::Indefinite);
+        assert_eq!(checked_of(Some(AwakeSpan::Minutes(30)), AwakeSpan::Indefinite), AwakeSpan::Minutes(30));
+        assert_eq!(AwakeSpan::CHOICES[0], AwakeSpan::Indefinite);
+        let labels: Vec<&str> = AwakeSpan::CHOICES.iter().map(|s| s.label()).collect();
+        assert_eq!(labels.len(), 8);
+        assert!(labels.iter().all(|l| !l.is_empty()));
+        assert_eq!(labels.iter().collect::<std::collections::HashSet<_>>().len(), labels.len());
     }
 
     #[test]
