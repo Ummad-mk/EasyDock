@@ -72,6 +72,8 @@ pub struct IslandGlass {
     /// Tone override while a capture-excluded frosted backdrop (`Style::Blur`) covers this island (`Some(dark)` locks to the
     /// bar's theme; `None` restores adaptive `backdrop_luma` polling, issue 1065).
     backdrop_dark: Option<bool>,
+    /// Sharp edge-to-edge mode (EasyBar): zero corner radius, no corner cuts, no shadow.
+    square: bool,
 }
 
 /// Settings › Dock: the glass's tone follows what is behind it (`Settings::dock_adaptive_tone`, on by default). Set by the host when
@@ -88,7 +90,17 @@ fn adaptive() -> bool {
 
 impl IslandGlass {
     pub fn new() -> IslandGlass {
-        IslandGlass { hwnd: 0, machine: Machine::default(), tone: Tone::new(true), scale: 1.0, shape: NO_SHAPE, sent_dark: true, sent_radius: rf_win::dock::layout::DEFAULT_RADIUS, attached: false, hidden: false, plain: super::look::plain(), merged: false, effects: GlassEffects::default(), backdrop_dark: None }
+        IslandGlass { hwnd: 0, machine: Machine::default(), tone: Tone::new(true), scale: 1.0, shape: NO_SHAPE, sent_dark: true, sent_radius: rf_win::dock::layout::DEFAULT_RADIUS, attached: false, hidden: false, plain: super::look::plain(), merged: false, effects: GlassEffects::default(), backdrop_dark: None, square: false }
+    }
+
+    pub fn set_square(&mut self, square: bool) {
+        if square == self.square {
+            return;
+        }
+        self.square = square;
+        if self.attached {
+            rf_win::glass::set_options(self.hwnd, self.engine_options());
+        }
     }
 
     /// Puts the glass away (`true`) or back: the engine is told at once, and only when something differs. The remembered shape is
@@ -208,7 +220,13 @@ impl IslandGlass {
     /// tint (`poll_tone`, `sync`) and the shape (`set_shape`) change the SAME options value: every change of one is sent with the
     /// current value of the other, so neither can undo the other.
     fn engine_options(&self) -> GlassOptions {
-        options(self.sent_dark, self.scale, if self.hidden || self.plain || self.merged { NO_SHAPE } else { self.shape })
+        let mut o = options(self.sent_dark, self.scale, if self.hidden || self.plain || self.merged { NO_SHAPE } else { self.shape });
+        if self.square {
+            o.radius_px = Some(0.0);
+            o.cut_corners = false;
+            o.shadow = None;
+        }
+        o
     }
 
     /// Where the glass is in the window (device px: x, y, w, h). Before the glass runs this is only remembered (it is what the glass

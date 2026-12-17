@@ -1109,26 +1109,64 @@ impl Render for RightIsland {
         }
         let (network_icon, volume_icon) = (super::sysstate::network_icon(cx), super::sysstate::volume_icon(cx));
 
+        let menu_bar = super::host::menu_bar_mode(cx);
+        let bar_theme_override = if menu_bar {
+            cx.try_global::<crate::settings::Settings>().and_then(|s| s.dock_top_pill.menu_bar_theme)
+        } else {
+            None
+        };
+        let (pal, bar_bg_override): (super::look::Palette, Option<Hsla>) = match bar_theme_override {
+            Some(crate::settings::ThemePref::Light) => (super::look::Palette { mix: 1.0, ..pal }, Some(rgba(0xF5F5F7EB).into())),
+            Some(crate::settings::ThemePref::Dark) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgba(0x18181BEB).into())),
+            Some(crate::settings::ThemePref::Black) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgba(0x000000FF).into())),
+            Some(crate::settings::ThemePref::Translucent) => (pal, Some(if pal.mix < 0.5 { rgba(0x14141888).into() } else { rgba(0xF5F5F788).into() })),
+            Some(crate::settings::ThemePref::Acrylic) => (pal, Some(if pal.mix < 0.5 { rgba(0x1C1C22B8).into() } else { rgba(0xF5F5F7B8).into() })),
+            _ => (pal, None),
+        };
+        let hover = pal.hover_fill().hsla();
+        let pressed = pal.pressed_fill().hsla();
+
         // the island's own buttons, in the user's order (none on a secondary monitor's island, and none when the user hid them all)
         let buttons = self.status_buttons(cx);
-        let clock = v_flex()
-            .id("dock-clock")
-            // (the gap after the separator that follows the buttons; without buttons there is no separator)
-            .when(!vertical, |d| d.ml(px(if buttons.is_empty() { 0.0 } else { plan::RIGHT_SEP_GAP } * k)).w(px(plan::clock_width(&self.lines) * k)))
-            .when(vertical, |d| d.mt(px(if buttons.is_empty() { 0.0 } else { plan::RIGHT_SEP_GAP } * k)).w_full())
-            .h(px(plan::CLOCK_H * k))
-            .px(px(plan::CLOCK_PAD / 2.0 * k))
-            .when(!vertical, |d| d.items_end()).when(vertical, |d| d.items_center())
-            .justify_center()
-            .rounded(px(8. * k))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .active(move |s| s.bg(pressed))
-            .child(div().text_size(px(13. * k)).line_height(px(16. * k)).child(self.lines.time.clone()))
-            .child(div().text_size(px(12. * k)).line_height(px(15. * k)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
-            .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
-            .on_click(move |_, _, cx| open_calendar(mon, cx));
+        let clock = if menu_bar {
+            h_flex()
+                .id("dock-clock")
+                .ml(px(if buttons.is_empty() { 0.0 } else { plan::RIGHT_SEP_GAP } * k))
+                .h(px(24.0))
+                .px(px(8.0))
+                .gap(px(6.0))
+                .items_center()
+                .rounded(px(5.0))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .active(move |s| s.bg(pressed))
+                .child(div().text_size(px(12.0)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
+                .child(div().text_size(px(12.0)).font_weight(FontWeight::MEDIUM).text_color(pal.text().hsla()).child(self.lines.time.clone()))
+                .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
+                .on_click(move |_, _, cx| open_calendar(mon, cx))
+                .into_any_element()
+        } else {
+            v_flex()
+                .id("dock-clock")
+                // (the gap after the separator that follows the buttons; without buttons there is no separator)
+                .when(!vertical, |d| d.ml(px(if buttons.is_empty() { 0.0 } else { plan::RIGHT_SEP_GAP } * k)).w(px(plan::clock_width(&self.lines) * k)))
+                .when(vertical, |d| d.mt(px(if buttons.is_empty() { 0.0 } else { plan::RIGHT_SEP_GAP } * k)).w_full())
+                .h(px(plan::CLOCK_H * k))
+                .px(px(plan::CLOCK_PAD / 2.0 * k))
+                .when(!vertical, |d| d.items_end()).when(vertical, |d| d.items_center())
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .active(move |s| s.bg(pressed))
+                .child(div().text_size(px(13. * k)).line_height(px(16. * k)).child(self.lines.time.clone()))
+                .child(div().text_size(px(12. * k)).line_height(px(15. * k)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
+                .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
+                .on_click(move |_, _, cx| open_calendar(mon, cx))
+                .into_any_element()
+        };
 
         // The island's own buttons with a gap between two of them. One that is being dragged is faint, and a thin mark in the accent
         // colour stands where it would land (as in the tray strip beside them).
@@ -1268,14 +1306,14 @@ impl Render for RightIsland {
         });
         let row_opacity = top_pill.map_or(1.0, |(open, a)| super::split_motion::top_pill_content_opacity(a, open));
 
-        let menu_bar = super::host::menu_bar_mode(cx);
-        let sysmon_btn = top_pill.is_some().then(|| {
+        // In Top Pill island mode: keep a single EasyStats Menus icon opening the tabbed box.
+        let sysmon_btn = (top_pill.is_some() && !menu_bar).then(|| {
             let fg = pal.text().hsla();
             div()
                 .id("top-pill-sysmon-btn")
                 .mr(px(plan::RIGHT_GAP * k))
-                .w(px(if menu_bar { 26.0 } else { plan::BUTTON * k }))
-                .h(px(if menu_bar { 24.0 } else { plan::BUTTON * k }))
+                .w(px(plan::BUTTON * k))
+                .h(px(plan::BUTTON * k))
                 .rounded_full()
                 .flex()
                 .items_center()
@@ -1287,28 +1325,38 @@ impl Render for RightIsland {
                     cx.stop_propagation();
                     super::sysmon_panel::toggle(mon, cx);
                 })
-                .child(Icon::new(L::Gauge).size(px(if menu_bar { 14.5 } else { 16.0 * k })).text_color(fg))
+                .child(Icon::new(L::Gauge).size(px(16.0 * k)).text_color(fg))
         });
 
-        let battery_menu_btn = menu_bar.then(|| {
+        // In EasyBar mode: separate dedicated icons for CPU, Memory, Sensors, and Battery!
+        let easybar_stats_btns = menu_bar.then(|| {
             let fg = pal.text().hsla();
-            div()
-                .id("top-bar-easybattery-btn")
+            let mk = |id: &'static str, icon: L, tab: super::sysmon_panel::Tab| {
+                div()
+                    .id(id)
+                    .w(px(26.0))
+                    .h(px(24.0))
+                    .rounded(px(5.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .active(move |s| s.bg(pressed))
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        cx.stop_propagation();
+                        super::sysmon_panel::open_tab(mon, tab, cx);
+                    })
+                    .child(Icon::new(icon).size(px(14.5)).text_color(fg))
+            };
+            h_flex()
                 .mr(px(plan::RIGHT_GAP * k))
-                .w(px(26.0))
-                .h(px(24.0))
-                .rounded_full()
-                .flex()
+                .gap(px(2.0))
                 .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed))
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    cx.stop_propagation();
-                    super::sysmon_panel::open_tab(mon, super::sysmon_panel::Tab::EasyBattery, cx);
-                })
-                .child(Icon::new(L::BatteryCharging).size(px(14.5)).text_color(fg))
+                .child(mk("easybar-cpu-btn", L::Cpu, super::sysmon_panel::Tab::Cpu))
+                .child(mk("easybar-mem-btn", L::Layers, super::sysmon_panel::Tab::Memory))
+                .child(mk("easybar-sens-btn", L::Thermometer, super::sysmon_panel::Tab::Sensors))
+                .child(mk("easybar-bat-btn", L::BatteryCharging, super::sysmon_panel::Tab::EasyBattery))
         });
 
         let awake_btn = top_pill.is_some().then(|| {
@@ -1409,7 +1457,12 @@ impl Render for RightIsland {
         super::host::island_box(pal, fallback, k)
             .relative()
             .when(top_pill.is_some() && !menu_bar, |d| d.rounded_full())
-            .when(menu_bar, |d| d.rounded_none().border_b_1().border_color(pal.separator().hsla()))
+            .when(menu_bar, |d| {
+                d.rounded_none()
+                    .when_some(bar_bg_override, |el, col| el.bg(col))
+                    .border_b_1()
+                    .border_color(pal.separator().hsla())
+            })
             .children(snow)
             // a right click: the island's menu for what is under the pointer (`island_menu`; Shift+Right-click always opens the full
             // glass menu; the controls are told from the glass by their boxes, `empty.rs::right_controls`, which mirror the row below
@@ -1437,7 +1490,7 @@ impl Render for RightIsland {
                 .when(menu_bar, |d| d.child(div().flex_1()))
                 .children(awake_btn)
                 .children(sysmon_btn)
-                .children(battery_menu_btn)
+                .children(easybar_stats_btns)
                 .children(tray)
                 // the island's own buttons (`status_row` above), then the separator
                 .children(status_row)

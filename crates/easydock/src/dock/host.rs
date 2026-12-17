@@ -1316,6 +1316,11 @@ fn side_parts(pl: &Placement, unit: f32, drop: i32, edge: DockEdge) -> Vec<hit::
     hit::parts(shape, r, &[], pl.window.width(), pl.window.height())
 }
 
+fn square_parts(pl: &Placement) -> Vec<hit::Part> {
+    let shape = pl.glass_in_window();
+    hit::parts(shape, 0.0, &[], pl.window.width(), pl.window.height())
+}
+
 /// A glass rectangle (x, y, w, h) with its top `drop` px lower and its bottom where it was.
 fn lowered(glass: [f32; 4], drop: i32) -> [f32; 4] {
     let d = (drop as f32).clamp(0.0, glass[3].max(0.0));
@@ -1414,6 +1419,7 @@ pub fn request_layout(cx: &mut App) {
         let content = host.dock(id).map(|d| host.content_of(d));
         let Some(dock) = host.dock(id) else { continue };
         let Some(geo) = host.compute_geo(dock) else { continue };
+        let menu_bar = host.prefs.menu_bar_mode();
         if let Some(dock) = host.dock_mut(id) {
             if let Some(c) = content {
                 dock.content = c;
@@ -1424,10 +1430,20 @@ pub fn request_layout(cx: &mut App) {
             for p in &dock.placed {
                 let pl = geo.placement(p.kind);
                 let own = p.kind != Kind::Middle;
+                if p.kind == Kind::Right {
+                    p.glass.borrow_mut().set_square(menu_bar);
+                }
                 if own {
                     p.glass.borrow_mut().set_shape(lowered_on_edge(pl.glass_in_window(), drop, edge));
                 }
-                jobs.push(Job { hwnd: p.hwnd, window: pl.window, parts: own.then(|| side_parts(&pl, geo.side_unit, drop, edge)) });
+                let parts = own.then(|| {
+                    if p.kind == Kind::Right && menu_bar {
+                        square_parts(&pl)
+                    } else {
+                        side_parts(&pl, geo.side_unit, drop, edge)
+                    }
+                });
+                jobs.push(Job { hwnd: p.hwnd, window: pl.window, parts });
             }
             dock.region = None;
             dock.right_region = None;
@@ -2163,13 +2179,22 @@ struct Setup {
 }
 
 fn setup_jobs(dock: &Dock, geo: &Geo) -> Vec<Setup> {
+    let is_bar = geo.islands.right.width() >= geo.area_width - 2 && geo.islands.right.top == 0;
     dock.placed
         .iter()
         .map(|p| {
             let pl = geo.placement(p.kind);
             let unit = if p.kind == Kind::Middle { geo.unit } else { geo.side_unit };
+            if p.kind == Kind::Right {
+                p.glass.borrow_mut().set_square(is_bar);
+            }
             p.glass.borrow_mut().set_shape(pl.glass_in_window());
-            Setup { job: Job { hwnd: p.hwnd, window: pl.window, parts: Some(rest_parts(&pl, unit)) }, glass: p.glass.clone(), unit }
+            let parts = if p.kind == Kind::Right && is_bar {
+                square_parts(&pl)
+            } else {
+                rest_parts(&pl, unit)
+            };
+            Setup { job: Job { hwnd: p.hwnd, window: pl.window, parts: Some(parts) }, glass: p.glass.clone(), unit }
         })
         .collect()
 }

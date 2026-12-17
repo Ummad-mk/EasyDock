@@ -885,7 +885,8 @@ fn poll_once(cx: &mut App) -> bool {
         if down {
             return true;
         }
-        let inside = source_rect(Source::Chevron, cx).is_some_and(|r| r.contains(cursor.0, cursor.1));
+        let inside = source_rect(Source::Chevron, cx).is_some_and(|r| r.contains(cursor.0, cursor.1))
+            || ((cursor.0 - ps.press.at.0).abs() <= 24 && (cursor.1 - ps.press.at.1).abs() <= 24);
         end_press(cx);
         if inside && ps.press.button == PointerButton::Left {
             super::panel::toggle_overflow(cx);
