@@ -1416,22 +1416,23 @@ impl Render for MiddleIsland {
                 self.presence.leave(self.now_ms());
             }
             let ep = cx.global::<Settings>().dock_edge_panel;
-            let max_gw = ep.handle_width.clamp(4.0, 32.0);
+            let max_gw = ep.handle_width.clamp(1.0, 32.0);
             let max_gh = ep.handle_height.clamp(40.0, 960.0);
             let size = window.viewport_size();
             let (pw, ph) = (f32::from(size.width), f32::from(size.height));
             let [ml, mut mt, gw, gh] = host::glass_box_logical_on(mon, Kind::Middle, cx).unwrap_or_else(|| {
                 let [ml, mt, mr, mb] = host::insets_on(mon, Kind::Middle, cx).margins;
-                [ml, mt, (pw - ml - mr).max(3.0), (ph - mt - mb).max(20.0)]
+                [ml, mt, (pw - ml - mr).max(1.0), (ph - mt - mb).max(20.0)]
             });
-            let (gw, gh) = (gw.min(max_gw).max(3.0), gh.min(max_gh).max(20.0));
+            let (gw, gh) = (gw.min(max_gw).max(1.0), gh.min(max_gh).max(20.0));
             if ph > gh {
                 mt = mt.clamp(0.0, (ph - gh).max(0.0));
             }
             let glass_px = [ml * env.scale, mt * env.scale, gw * env.scale, gh * env.scale];
-            let r = (gw * 0.5).max(2.0);
+            let r = (gw * 0.5).max(0.5);
             let parts = hit::parts(glass_px, r * env.scale, &[], (pw * env.scale).round() as i32, (ph * env.scale).round() as i32);
-            host::set_middle_frame(mon, &self.glass, glass_px, parts, cx);
+            let visible_glass = if ep.handle_visible { glass_px } else { [0.0; 4] };
+            host::set_middle_frame(mon, &self.glass, visible_glass, parts, cx);
             let dark = pal.mix < 0.5;
             let rim = if dark { gpui_kit::rgba(0xFFFFFF42) } else { gpui_kit::rgba(0x0000002C) };
             let grip = if dark { gpui_kit::rgba(0xFFFFFFB8) } else { gpui_kit::rgba(0x18181BA8) };
@@ -1454,20 +1455,22 @@ impl Render for MiddleIsland {
                         super::island_menu::open(req, cx);
                     }
                 }))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(ml))
-                        .top(px(mt))
-                        .w(px(gw))
-                        .h(px(gh))
-                        .rounded(px(r))
-                        .when(fallback, |d| d.bg(pal.fallback_fill().hsla()).border_1().border_color(rim))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(div().w(px((gw * 0.48).clamp(2.0, 4.0))).h(px((gh * 0.48).max(16.0))).rounded_full().bg(grip)),
-                )
+                .when(ep.handle_visible, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(ml))
+                            .top(px(mt))
+                            .w(px(gw))
+                            .h(px(gh))
+                            .rounded(px(r))
+                            .when(fallback, |d| d.bg(pal.fallback_fill().hsla()).border_1().border_color(rim))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(div().w(px((gw * 0.48).clamp(1.0, 4.0))).h(px((gh * 0.48).max(16.0))).rounded_full().bg(grip)),
+                    )
+                })
                 .into_any_element();
         }
         let strength = cx.global::<Settings>().dock_magnify.strength();
@@ -1663,7 +1666,7 @@ impl Render for MiddleIsland {
                     ]
                 } else {
                     let ep = cx.global::<Settings>().dock_edge_panel;
-                    let min_w = (ep.handle_width.clamp(4.0, 32.0) * env.scale).min(physical_glass[2]);
+                    let min_w = (ep.handle_width.clamp(1.0, 32.0) * env.scale).min(physical_glass[2]);
                     let target_h = ep.handle_height.clamp(40.0, 960.0) * env.scale;
                     let gw = min_w + (physical_glass[2] - min_w) * s_t;
                     let gh = target_h + (physical_glass[3] - target_h) * s_t;

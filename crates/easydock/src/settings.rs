@@ -310,8 +310,11 @@ pub enum EdgePanelSide {
 #[serde(default)]
 pub struct EdgePanelSettings {
     pub side: EdgePanelSide,
-    /// Collapsed edge handle thickness in logical px.
+    /// Collapsed edge handle thickness in logical px (1..=32, default 4).
     pub handle_width: f32,
+    /// Whether the collapsed edge handle pill is visible (true by default; false = invisible hover trigger).
+    #[serde(default = "default_edge_handle_visible")]
+    pub handle_visible: bool,
     /// Collapsed edge handle length in logical px.
     pub handle_height: f32,
     /// Vertical center position along the screen edge in percent (0.0..=100.0).
@@ -326,13 +329,18 @@ impl Default for EdgePanelSettings {
     fn default() -> Self {
         Self {
             side: EdgePanelSide::Right,
-            handle_width: 6.0,
+            handle_width: 4.0,
+            handle_visible: true,
             handle_height: 140.0,
             handle_offset_y: 50.0,
             hover_open_ms: 80,
             hover_close_ms: 260,
         }
     }
+}
+
+fn default_edge_handle_visible() -> bool {
+    true
 }
 
 /// Idle presentation mode for the Top-Center Dynamic-Island pill when not hovered.
@@ -366,8 +374,11 @@ pub struct TopPillSettings {
     pub show_clock_in_idle: bool,
     /// Show notification dot/count in the idle top pill.
     pub show_notif_dot_in_idle: bool,
-    /// Show the CPU/RAM/GPU/Disk system monitor icon in the medium idle Clock Pill.
+    /// Show the EasyStats Menus icon in the medium idle Clock Pill.
     pub show_sysmon_in_idle: bool,
+    /// Replace the floating Top Pill with a full-width macOS-style Menu Bar that reserves screen space.
+    #[serde(default)]
+    pub menu_bar_mode: bool,
 }
 
 /// User-tunable Apple HIG spring motion parameters for the dock, Edge Panel, and Top Pill.
@@ -406,6 +417,7 @@ impl Default for TopPillSettings {
             show_clock_in_idle: true,
             show_notif_dot_in_idle: true,
             show_sysmon_in_idle: false,
+            menu_bar_mode: false,
         }
     }
 }
