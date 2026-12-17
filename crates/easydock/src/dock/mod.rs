@@ -43,6 +43,7 @@ mod backdrop;
 mod band_backdrop;
 mod snow_strip;
 mod split_motion;
+mod easybattery_view;
 mod sysmon_panel;
 mod bin_feed;
 mod cal_feed;
