@@ -599,7 +599,13 @@ impl MiddleIsland {
         self.pointer_x = Some(x);
         if entering {
             // the setting is looked at when the bell starts, not on every mouse event (it is a system call)
-            self.presence.set_duration(plan::hover_duration(crate::settings::animations()));
+            let hover_ms = if crate::settings::animations() {
+                cx.try_global::<crate::settings::Settings>()
+                    .map_or(plan::hover_duration(true), |s| s.dock_motion.hover_ms.clamp(80, 360))
+            } else {
+                0
+            };
+            self.presence.set_duration(hover_ms);
             self.presence.set_bounce(plan::lively_bounce(cx.try_global::<crate::settings::Settings>()), now);
             self.presence.enter(now);
         }
@@ -618,7 +624,13 @@ impl MiddleIsland {
         self.frozen = None;
         if self.presence.is_in() {
             let now = self.now_ms();
-            self.presence.set_duration(plan::hover_duration(crate::settings::animations()));
+            let hover_ms = if crate::settings::animations() {
+                cx.try_global::<crate::settings::Settings>()
+                    .map_or(plan::hover_duration(true), |s| s.dock_motion.hover_ms.clamp(80, 360))
+            } else {
+                0
+            };
+            self.presence.set_duration(hover_ms);
             self.presence.leave(now);
             cx.notify();
         }

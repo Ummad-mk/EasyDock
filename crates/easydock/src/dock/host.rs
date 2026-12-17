@@ -126,6 +126,8 @@ pub struct Prefs {
     pub edge_panel: crate::settings::EdgePanelSettings,
     /// Top-Center Dynamic-Island pill settings.
     pub top_pill: crate::settings::TopPillSettings,
+    /// Apple HIG spring motion tuning (expand/collapse speed, bounce, hover speed).
+    pub motion: crate::settings::MotionSettings,
     /// Theme preference (`Acrylic` turns on frosted blur across islands and pill).
     pub theme: crate::settings::ThemePref,
     /// Translucent/Acrylic opacity percent (`15..=85`).
@@ -158,6 +160,7 @@ impl Prefs {
             layout_mode: s.dock_layout_mode,
             edge_panel: s.dock_edge_panel,
             top_pill: s.dock_top_pill,
+            motion: s.dock_motion,
             theme: s.theme,
             opacity_pct: (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u8,
         }
@@ -742,10 +745,17 @@ fn animate_split_spring(mon: MonId, target_kind: Kind, open: bool, cx: &mut App)
     let now = backdrop::now_ms();
     let Some(host) = host_mut(cx) else { return };
     let to = if open { 1.0 } else { 0.0 };
-    let duration_ms = if open { super::split_motion::DEFAULT_EXPAND_MS } else { super::split_motion::DEFAULT_COLLAPSE_MS };
+    let motion = host.prefs.motion;
+    let duration_ms = if open {
+        (motion.expand_ms.clamp(160, 600)) as f32
+    } else {
+        (motion.collapse_ms.clamp(140, 500)) as f32
+    };
+    // Apple HIG rule: subtle bounce is allowed on expand when user enables it, while collapse stays critically damped (0.0).
+    let bounce = if open { f32::from(motion.spring_bounce_pct.min(25)) / 100.0 } else { 0.0 };
     let Some(dock) = host.dock_mut(mon) else { return };
     let track = if target_kind == Kind::Middle { &mut dock.edge_spring } else { &mut dock.top_spring };
-    let (anim_gen, needs_anim, needs_swapchain_grow) = track.retarget(to, duration_ms, 0.0, animations_on, now);
+    let (anim_gen, needs_anim, needs_swapchain_grow) = track.retarget(to, duration_ms, bounce, animations_on, now);
     if !needs_anim {
         request_layout(cx);
         return;
@@ -803,10 +813,11 @@ fn animate_top_compact(mon: MonId, to: f32, cx: &mut App) {
     let animations_on = crate::settings::animations();
     let now = backdrop::now_ms();
     let Some(host) = host_mut(cx) else { return };
+    let morph_ms = ((host.prefs.motion.expand_ms + host.prefs.motion.collapse_ms) / 2).clamp(150, 550) as f32;
     let Some(dock) = host.dock_mut(mon) else { return };
     let (cur_x, _, _) = dock.compact_spring.sample(now);
     let grow_bounds = to < cur_x && (cur_x >= 0.999 || cur_x <= 0.001);
-    let (anim_gen, needs_anim, _) = dock.compact_spring.retarget(to, super::split_motion::DEFAULT_MORPH_MS, 0.0, animations_on, now);
+    let (anim_gen, needs_anim, _) = dock.compact_spring.retarget(to, morph_ms, 0.0, animations_on, now);
     if !needs_anim {
         request_layout(cx);
         return;
@@ -3483,7 +3494,7 @@ mod tests {
     }
 
     fn prefs(reserve: bool, city: &str) -> Prefs {
-        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, theme: Default::default(), opaque: false, opacity_pct: 38, radius: 24, layout_mode: Default::default(), edge_panel: Default::default(), top_pill: Default::default() }
+        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, theme: Default::default(), opaque: false, opacity_pct: 38, radius: 24, layout_mode: Default::default(), edge_panel: Default::default(), top_pill: Default::default(), motion: Default::default() }
     }
 
     #[test]

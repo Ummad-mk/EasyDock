@@ -8,10 +8,6 @@ use rf_win::dock::spring::Spring;
 
 /// Default critically damped Apple HIG expand spring response (ms).
 pub const DEFAULT_EXPAND_MS: f32 = 360.0;
-/// Default critically damped Apple HIG collapse spring response (ms).
-pub const DEFAULT_COLLAPSE_MS: f32 = 260.0;
-/// Idle Clock Pill <-> Compact Top Edge Strip morph spring response (ms).
-pub const DEFAULT_MORPH_MS: f32 = 300.0;
 /// Settle epsilon for 0..=1 normalized spring tracks.
 pub const SETTLE_EPS: f32 = 0.0006;
 

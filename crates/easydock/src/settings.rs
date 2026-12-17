@@ -364,6 +364,31 @@ pub struct TopPillSettings {
     pub show_notif_dot_in_idle: bool,
 }
 
+/// User-tunable Apple HIG spring motion parameters for the dock, Edge Panel, and Top Pill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MotionSettings {
+    /// Expand spring response time in ms (160..=600, default 360).
+    pub expand_ms: u32,
+    /// Collapse spring response time in ms (140..=500, default 260).
+    pub collapse_ms: u32,
+    /// Spring bounce on expand in percent (0 = critically damped smooth, up to 25 = Apple snappy).
+    pub spring_bounce_pct: u8,
+    /// Icon hover magnification response time in ms (80..=360, default 180).
+    pub hover_ms: u32,
+}
+
+impl Default for MotionSettings {
+    fn default() -> Self {
+        Self {
+            expand_ms: 360,
+            collapse_ms: 260,
+            spring_bounce_pct: 0,
+            hover_ms: 180,
+        }
+    }
+}
+
 impl Default for TopPillSettings {
     fn default() -> Self {
         Self {
@@ -1548,6 +1573,8 @@ pub struct Settings {
     pub dock_edge_panel: EdgePanelSettings,
     /// Settings for the Top-Center hover pill (Search + Tools) when `dock_layout_mode == DockLayoutMode::EdgeAndTopPill`.
     pub dock_top_pill: TopPillSettings,
+    /// Apple HIG spring speed & bounce tuning for dock expand, collapse, and hover magnification.
+    pub dock_motion: MotionSettings,
     /// Surface opacity for `ThemePref::Translucent` (0.15..=0.85).
     #[serde(default = "default_translucent_opacity")]
     pub translucent_opacity: f32,
@@ -2102,6 +2129,7 @@ impl Default for Settings {
             dock_layout_mode: DockLayoutMode::Classic,
             dock_edge_panel: EdgePanelSettings::default(),
             dock_top_pill: TopPillSettings::default(),
+            dock_motion: MotionSettings::default(),
             translucent_opacity: default_translucent_opacity(),
             dock_weather_city: String::new(),
             dock_weather_location: false,

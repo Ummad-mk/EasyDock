@@ -244,6 +244,7 @@ pub struct Keys {
     pub edge_side: crate::settings::EdgePanelSide,
     pub edge_handle: [u16; 5],
     pub top_pill: [u16; 5],
+    pub motion: [u16; 4],
 }
 
 impl Keys {
@@ -309,6 +310,12 @@ impl Keys {
                 u16::from(s.dock_top_pill.show_clock_in_idle),
                 u16::from(s.dock_top_pill.show_notif_dot_in_idle),
                 s.dock_top_pill.idle_style as u16,
+            ],
+            motion: [
+                s.dock_motion.expand_ms.clamp(160, 600) as u16,
+                s.dock_motion.collapse_ms.clamp(140, 500) as u16,
+                u16::from(s.dock_motion.spring_bounce_pct.min(25)),
+                s.dock_motion.hover_ms.clamp(80, 360) as u16,
             ],
         }
     }
@@ -553,7 +560,7 @@ mod tests {
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {
-        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, seasonal: true, hover_previews: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new()), shell: [false; 5], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, theme: crate::settings::ThemePref::System, adaptive_tone: true, opaque: false, translucent_opacity_pct: 38, layout_mode: crate::settings::DockLayoutMode::Classic, edge_side: crate::settings::EdgePanelSide::Right, edge_handle: [6, 140, 50, 80, 260], top_pill: [160, 32, 1, 1, 0] }
+        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, seasonal: true, hover_previews: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new()), shell: [false; 5], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, theme: crate::settings::ThemePref::System, adaptive_tone: true, opaque: false, translucent_opacity_pct: 38, layout_mode: crate::settings::DockLayoutMode::Classic, edge_side: crate::settings::EdgePanelSide::Right, edge_handle: [6, 140, 50, 80, 260], top_pill: [160, 32, 1, 1, 0], motion: [360, 260, 0, 180] }
     }
 
     #[test]
