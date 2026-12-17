@@ -391,6 +391,7 @@ struct Dock {
     edge_open: bool,
     edge_hover_since: Option<Instant>,
     edge_leave_since: Option<Instant>,
+    edge_opened_at: Option<Instant>,
     /// Smooth 0.0 (collapsed handle) -> 1.0 (expanded Edge Panel) spring track.
     edge_spring: super::split_motion::SpringTrack,
     /// Split mode (`EdgeAndTopPill`): whether the Top-Center Pill is expanded to show Search + Tools (true) or idle (false).
@@ -2104,6 +2105,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         edge_open: false,
         edge_hover_since: None,
         edge_leave_since: None,
+        edge_opened_at: None,
         edge_spring: super::split_motion::SpringTrack::settled(0.0),
         top_pill_open: false,
         top_hover_since: None,
@@ -2559,6 +2561,38 @@ fn autohide_step(cx: &mut App) -> Option<Duration> {
     Some(AUTOHIDE_EVERY)
 }
 
+/// Pure hit-zone check for the Apps Edge Panel.
+/// When `edge_open` is true, unions the stable target panel rect (extended flush to the physical monitor edge)
+/// with the trigger handle rect so resting the cursor on the handle never triggers expand/collapse shivering.
+fn edge_panel_hot(
+    cx_px: i32,
+    cy_px: i32,
+    mon_rect: Rect,
+    handle_g: Rect,
+    panel_g: Rect,
+    side_left: bool,
+    edge_open: bool,
+) -> bool {
+    let h_pad = 6;
+    let on_handle_x = if side_left {
+        cx_px >= mon_rect.left && cx_px <= handle_g.right + h_pad
+    } else {
+        cx_px >= handle_g.left - h_pad && cx_px <= mon_rect.right
+    };
+    let on_handle = on_handle_x && cy_px >= handle_g.top - h_pad && cy_px < handle_g.bottom + h_pad;
+    if !edge_open {
+        return on_handle;
+    }
+    let p_pad = 16;
+    let on_panel_x = if side_left {
+        cx_px >= mon_rect.left && cx_px < panel_g.right + p_pad
+    } else {
+        cx_px >= panel_g.left - p_pad && cx_px <= mon_rect.right
+    };
+    let on_panel = on_panel_x && cy_px >= panel_g.top - p_pad && cy_px < panel_g.bottom + p_pad;
+    on_handle || on_panel
+}
+
 /// Hover-to-open / auto-collapse step for `DockLayoutMode::EdgeAndTopPill` (Edge Panel handle + Top-Center Pill).
 fn split_hover_step(cx: &mut App) -> Option<Duration> {
     let host = cx.try_global::<Host>()?;
@@ -2589,6 +2623,7 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
 
     let Some(h) = host_mut(cx) else { return None };
     let menu_bar = h.prefs.menu_bar_mode();
+    let edge_hold_min = Duration::from_millis(u64::from(h.prefs.motion.expand_ms).saturating_add(150));
     let mut needs_fast_poll = false;
     for (id, mon_handle, mon_rect, geo) in snapshots {
         let Some(d) = h.docks.iter_mut().find(|d| d.id == id) else { continue };
@@ -2619,16 +2654,11 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
             }
         }
 
-        // 1. Edge Panel (Kind::Middle): when closed, test against the stable Edge Handle rect so a closing glide cannot re-trigger itself.
+        // 1. Edge Panel (Kind::Middle): when open, union the stable expanded panel (extended to the physical monitor edge)
+        // with the Edge Handle so keeping the cursor on the handle NEVER causes expand/collapse shivering.
         let handle_g = layout::edge_handle_rect(mon_rect, side_left, ep.handle_width, ep.handle_height, ep.handle_offset_y, geo.scale);
-        let pad = if d.edge_open { 16 } else { 6 };
-        let edge_hot = if d.edge_open {
-            let mg = geo.glass(Kind::Middle);
-            cx_px >= mg.left - pad && cx_px < mg.right + pad && cy_px >= mg.top - pad && cy_px < mg.bottom + pad
-        } else {
-            let near_x = if side_left { cx_px >= mon_rect.left && cx_px <= handle_g.right + pad } else { cx_px >= handle_g.left - pad && cx_px <= mon_rect.right };
-            near_x && cy_px >= handle_g.top - pad && cy_px < handle_g.bottom + pad
-        };
+        let full_panel_g = layout::edge_panel_rect(mon_rect, side_left, d.widths.middle, ep.handle_offset_y, geo.unit);
+        let edge_hot = edge_panel_hot(cx_px, cy_px, mon_rect, handle_g, full_panel_g, side_left, d.edge_open);
         let near_edge_zone = if side_left {
             cx_px >= mon_rect.left && cx_px <= handle_g.right + 72
         } else {
@@ -2639,11 +2669,13 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
             needs_fast_poll = true;
         }
         let edge_kept = edge_busy && is_active;
+        let in_open_grace = d.edge_opened_at.is_some_and(|t| now.duration_since(t) < edge_hold_min);
         if !d.edge_open {
             if edge_hot || edge_kept {
                 let since = *d.edge_hover_since.get_or_insert(now);
                 if edge_kept || now.duration_since(since) >= open_delay {
                     d.edge_open = true;
+                    d.edge_opened_at = Some(now);
                     d.edge_hover_since = None;
                     d.edge_leave_since = None;
                     edge_vis.push((id, true));
@@ -2651,12 +2683,13 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
             } else {
                 d.edge_hover_since = None;
             }
-        } else if edge_hot || edge_kept {
+        } else if edge_hot || edge_kept || in_open_grace {
             d.edge_leave_since = None;
         } else {
             let since = *d.edge_leave_since.get_or_insert(now);
             if now.duration_since(since) >= close_delay {
                 d.edge_open = false;
+                d.edge_opened_at = None;
                 d.edge_leave_since = None;
                 edge_vis.push((id, false));
             }
@@ -3351,6 +3384,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         edge_open: false,
         edge_hover_since: None,
         edge_leave_since: None,
+        edge_opened_at: None,
         edge_spring: super::split_motion::SpringTrack::settled(0.0),
         top_pill_open: false,
         top_hover_since: None,
@@ -4032,5 +4066,18 @@ mod tests {
         assert!(outside(9, 1000), "on the margin, outside the glass (the window is there, the glass is not)");
         assert!(outside(1500, 100), "elsewhere");
         assert!(!outside(300, 500), "on the panel");
+    }
+
+    #[test]
+    fn edge_panel_stays_hot_while_cursor_rests_on_handle_or_screen_edge() {
+        let mon = Rect::new(0, 0, 1920, 1080);
+        let handle = Rect::new(1916, 200, 1920, 880);
+        let panel = Rect::new(1820, 340, 1892, 740);
+        // Resting at top of handle (above expanded panel) must stay hot when open -> no shivering!
+        assert!(super::edge_panel_hot(1919, 210, mon, handle, panel, false, true));
+        // Resting at physical right screen edge (behind floating panel gap) must stay hot when open.
+        assert!(super::edge_panel_hot(1919, 500, mon, handle, panel, false, true));
+        // Moving well away from both handle and panel closes it.
+        assert!(!super::edge_panel_hot(1500, 500, mon, handle, panel, false, true));
     }
 }
