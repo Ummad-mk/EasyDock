@@ -97,8 +97,7 @@ pub fn is_running() -> bool {
     rf_win::single_instance::send_to(APP, "ping")
 }
 
-/// Resolves the shell/dock binary to spawn: when invoked from `EasyShellHub.exe` or `EasyDockHub.exe`,
-/// launches the sibling `EasyShell.exe` (or `EasyDock.exe`).
+/// Resolves the dock binary to spawn: when invoked from `EasyDockHub.exe`, launches the sibling `EasyDock.exe`.
 pub(crate) fn dock_target_exe(current: &std::path::Path) -> std::path::PathBuf {
     let is_hub = current
         .file_stem()
@@ -107,7 +106,6 @@ pub(crate) fn dock_target_exe(current: &std::path::Path) -> std::path::PathBuf {
             s.eq_ignore_ascii_case("easyshellhub")
                 || s.eq_ignore_ascii_case("easydockhub")
                 || s.eq_ignore_ascii_case("cool-dock-settings")
-                || s.to_ascii_lowercase().ends_with("hub")
         });
     if is_hub {
         for candidate in ["EasyShell.exe", "EasyDock.exe"] {
