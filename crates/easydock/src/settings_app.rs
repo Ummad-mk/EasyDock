@@ -146,7 +146,6 @@ pub fn run_settings_app() {
 
         cx.set_global(Settings::load());
         settings::apply_component_theme(cx);
-        settings::prewarm_icon_pack(cx);
         theme::follow_system_accent(cx);
 
         open_window(cx);
@@ -214,9 +213,9 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
     }
     let active = if s.dock_opaque {
         Surface::Solid
-    } else if s.theme == ThemePref::Acrylic {
+    } else if s.dock_theme == ThemePref::Acrylic {
         Surface::Acrylic
-    } else if s.theme == ThemePref::Translucent {
+    } else if s.dock_theme == ThemePref::Translucent {
         Surface::Translucent
     } else {
         Surface::Glass
@@ -253,24 +252,20 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
                 settings::update(cx, |st| match mode {
                     Surface::Glass => {
                         st.dock_opaque = false;
-                        st.backdrop = BackdropPref::Glass;
-                        if matches!(st.theme, ThemePref::Translucent | ThemePref::Acrylic) {
-                            st.theme = ThemePref::System;
+                        if matches!(st.dock_theme, ThemePref::Translucent | ThemePref::Acrylic | ThemePref::Black) {
+                            st.dock_theme = ThemePref::System;
                         }
                     }
                     Surface::Translucent => {
                         st.dock_opaque = false;
-                        st.backdrop = BackdropPref::Acrylic;
-                        st.theme = ThemePref::Translucent;
+                        st.dock_theme = ThemePref::Translucent;
                     }
                     Surface::Acrylic => {
                         st.dock_opaque = false;
-                        st.backdrop = BackdropPref::Acrylic;
-                        st.theme = ThemePref::Acrylic;
+                        st.dock_theme = ThemePref::Acrylic;
                     }
                     Surface::Solid => {
                         st.dock_opaque = true;
-                        st.backdrop = BackdropPref::Solid;
                     }
                 });
             })
@@ -278,8 +273,8 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
     card(
         p,
         L::Sparkles,
-        "Dock, Pill & Hub Material",
-        Some("Switch the Edge Panel, Top-Center Pill, flyouts, and EasyDock Hub together in one tap."),
+        "Dock & Pill Material",
+        Some("Switch the Edge Panel, Top-Center Pill, and flyouts without changing EasyDock Hub's own theme."),
         row.into_any_element(),
     )
 }
@@ -428,10 +423,33 @@ fn build_category(
                 card(
                     p,
                     L::Palette,
-                    "Theme",
-                    Some("Applies to Dock, Edge Panel, Top Pill, flyouts, and EasyDock Hub."),
+                    "Dock & Pill Theme",
+                    Some("Applies only to the Dock, Edge Panel, Top Pill, and flyouts (independent of EasyDock Hub)."),
                     dropdown(
-                        "sa-theme",
+                        "sa-dock-theme",
+                        p,
+                        s.dock_theme,
+                        vec![
+                            (ThemePref::System, "System".into()),
+                            (ThemePref::Light, "Light".into()),
+                            (ThemePref::Dark, "Dark".into()),
+                            (ThemePref::Black, "Black (OLED)".into()),
+                            (ThemePref::Translucent, "Translucent (No Edge Bending)".into()),
+                            (ThemePref::Acrylic, "Acrylic".into()),
+                        ],
+                        |st, v| {
+                            st.dock_theme = v;
+                            st.dock_opaque = matches!(v, ThemePref::Black);
+                        },
+                    ),
+                ),
+                card(
+                    p,
+                    L::Palette,
+                    "EasyDock Hub Theme",
+                    Some("Applies only to the EasyDock Hub settings window without changing the Dock or Top Pill."),
+                    dropdown(
+                        "sa-hub-theme",
                         p,
                         s.theme,
                         vec![
@@ -444,19 +462,11 @@ fn build_category(
                         ],
                         |st, v| {
                             st.theme = v;
-                            match v {
-                                ThemePref::Translucent | ThemePref::Acrylic => {
-                                    st.dock_opaque = false;
-                                    st.backdrop = BackdropPref::Acrylic;
-                                }
-                                ThemePref::Black => {
-                                    st.dock_opaque = true;
-                                    st.backdrop = BackdropPref::Solid;
-                                }
-                                ThemePref::System | ThemePref::Light | ThemePref::Dark => {
-                                    st.dock_opaque = false;
-                                }
-                            }
+                            st.backdrop = match v {
+                                ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
+                                ThemePref::Black => BackdropPref::Solid,
+                                ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
+                            };
                         },
                     ),
                 ),
@@ -554,6 +564,8 @@ fn build_category(
             let tp = s.dock_top_pill;
             let iw = (((tp.idle_width.round().clamp(100.0, 300.0) - 100.0) / 10.0).round()) as u8;
             let ih = (((tp.idle_height.round().clamp(24.0, 48.0) - 24.0) / 2.0).round()) as u8;
+            let esw = (((tp.edge_strip_width.round().clamp(48.0, 200.0) - 48.0) / 8.0).round()) as u8;
+            let esh = (tp.edge_strip_height.round().clamp(4.0, 20.0) - 4.0) as u8;
             vec![
                 section(p, "IDLE TOP-CENTER PILL"),
                 card(
@@ -601,8 +613,37 @@ fn build_category(
                     Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.idle_height = f32::from(pos) * 2.0 + 24.0)),
                     cx,
                 ),
+                live_slider_row(
+                    p,
+                    22,
+                    L::SlidersHorizontal,
+                    "Compact Edge Strip Width",
+                    "Width of the slim top-center edge strip when a maximized window is open (48 to 200 px).",
+                    format!("{} px", tp.edge_strip_width.round() as u32),
+                    esw,
+                    19,
+                    4,
+                    Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.edge_strip_width.round().clamp(48.0, 200.0) - 48.0) / 8.0).round() as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.edge_strip_width = f32::from(pos) * 8.0 + 48.0)),
+                    cx,
+                ),
+                live_slider_row(
+                    p,
+                    23,
+                    L::SlidersHorizontal,
+                    "Compact Edge Strip Height",
+                    "Thickness of the slim top-center edge strip (4 to 20 px).",
+                    format!("{} px", tp.edge_strip_height.round() as u32),
+                    esh,
+                    16,
+                    2,
+                    Rc::new(|cx| (cx.global::<Settings>().dock_top_pill.edge_strip_height.round().clamp(4.0, 20.0) - 4.0) as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.edge_strip_height = f32::from(pos) + 4.0)),
+                    cx,
+                ),
                 card(p, L::Clock, "Show Clock in Idle Pill", Some("Display compact time inside the unhovered top-center pill."), sw("sa-idle-clock", p, tp.show_clock_in_idle, |st, v| st.dock_top_pill.show_clock_in_idle = v)),
                 card(p, L::Bell, "Show Notification Dot in Idle Pill", Some("Highlight unread notifications with a dot in the idle pill."), sw("sa-idle-dot", p, tp.show_notif_dot_in_idle, |st, v| st.dock_top_pill.show_notif_dot_in_idle = v)),
+                card(p, L::Gauge, "Show System Monitor in Idle Pill", Some("Show the live CPU/RAM/GPU/Disk icon inside the medium idle Clock Pill (hover for pie charts)."), sw("sa-idle-sysmon", p, tp.show_sysmon_in_idle, |st, v| st.dock_top_pill.show_sysmon_in_idle = v)),
                 section(p, "SEARCH & TOOLS COMPONENTS"),
                 card(
                     p,

@@ -167,7 +167,6 @@ pub fn run_dock() {
         }
 
         settings::apply_component_theme(cx);
-        settings::prewarm_icon_pack(cx);
         theme::follow_system_accent(cx);
 
         dock::run(Some(dock_messages), cx);
