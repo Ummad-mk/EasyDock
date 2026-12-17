@@ -526,8 +526,8 @@ fn build_category(
                 card(
                     p,
                     L::Palette,
-                    "EasyDock Hub Theme",
-                    Some("Applies only to the EasyDock Hub settings window without changing the Dock or Top Pill."),
+                    "EasyShell Hub Theme",
+                    Some("Applies only to the EasyShell Hub settings window without changing the Dock or EasyBar."),
                     dropdown(
                         "sa-hub-theme",
                         p,
@@ -938,7 +938,7 @@ fn build_category(
                     .child("Restore Now")
                     .into_any_element(),
             ),
-            card(p, L::Monitor, "Show on All Monitors", Some("Display EasyDock across every connected monitor."), sw("sa-all-mons", p, s.dock_all_monitors, |st, v| st.dock_all_monitors = v)),
+            card(p, L::Monitor, "Show on All Monitors", Some("Display EasyShell across every connected monitor."), sw("sa-all-mons", p, s.dock_all_monitors, |st, v| st.dock_all_monitors = v)),
             section(p, "CLASSIC BEHAVIOUR & ANIMATIONS"),
             card(p, L::ArrowDownToLine, "Auto-Hide (Classic Mode)", Some("Automatically tuck the classic dock away when idle."), sw("sa-autohide", p, s.dock_autohide, |st, v| st.dock_autohide = v)),
             card(p, L::Maximize, "Reserve Screen Space (Classic Mode)", Some("Keep maximized windows from overlapping the classic dock."), sw("sa-reserve", p, s.dock_reserve, |st, v| st.dock_reserve = v)),
@@ -1158,14 +1158,29 @@ impl Render for SettingsAppView {
             nav_elements.push(
                 h_flex()
                     .id(("sa-nav", cat as usize))
+                    .relative()
                     .w_full()
-                    .h(px(34.))
+                    .h(px(36.))
                     .px_3()
                     .gap_2p5()
                     .items_center()
-                    .rounded(theme::RADIUS_SM)
+                    .rounded(px(9.))
                     .cursor_pointer()
-                    .when(selected, |d| d.bg(p.selection).border_1().border_color(p.selection_border))
+                    .when(selected, |d| {
+                        d.bg(p.selection)
+                            .border_1()
+                            .border_color(p.selection_border)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(0.))
+                                    .top(px(8.))
+                                    .bottom(px(8.))
+                                    .w(px(3.))
+                                    .rounded_full()
+                                    .bg(p.accent),
+                            )
+                    })
                     .when(!selected, |d| d.hover(|st| st.bg(p.hover)))
                     .child(Icon::new(cat.icon()).size(px(15.5)).text_color(if selected { p.accent } else { p.text_secondary }))
                     .child(div().text_sm().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(cat.title()))
@@ -1184,15 +1199,15 @@ impl Render for SettingsAppView {
 
         let search_bar = h_flex()
             .w_full()
-            .h(px(34.))
-            .px_2p5()
+            .h(px(36.))
+            .px_3()
             .mb_2()
             .gap_2()
             .items_center()
-            .rounded(theme::RADIUS_SM)
+            .rounded(px(10.))
             .bg(p.content_bg)
             .border_1()
-            .border_color(p.divider)
+            .border_color(p.border)
             .child(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary))
             .child(div().flex_1().min_w_0().child(crate::text_menu::input(&self.search_input).appearance(false)))
             .when(searching, |d| {
@@ -1217,7 +1232,95 @@ impl Render for SettingsAppView {
             });
 
         let logo_small = app_logo_image().map(|im| gpui_kit::img(im).size(px(18.)).rounded(px(4.)).into_any_element());
-        let logo_hero = app_logo_image().map(|im| gpui_kit::img(im).size(px(34.)).rounded(px(8.)).into_any_element());
+        let logo_hero = app_logo_image().map(|im| gpui_kit::img(im).size(px(36.)).rounded(px(9.)).into_any_element());
+
+        let dock_on = s.dock_enabled;
+        let bar_on = s.dock_layout_mode == DockLayoutMode::EdgeAndTopPill && s.dock_top_pill.menu_bar_mode;
+        let tb_hidden = s.shell_hide_taskbar;
+        let cons_on = self.conservation.conservation_on;
+        let cons_supported = self.conservation.supported;
+        let view_weak = cx.entity().downgrade();
+
+        let quick_pill = |id: &'static str, icon: L, label: &'static str, state: &'static str, lit: bool| {
+            h_flex()
+                .id(id)
+                .flex_1()
+                .h(px(46.))
+                .px_3()
+                .gap_2p5()
+                .items_center()
+                .rounded(px(11.))
+                .bg(if lit { p.selection } else { p.hover })
+                .border_1()
+                .border_color(if lit { p.selection_border } else { p.border })
+                .cursor_pointer()
+                .hover(|st| st.bg(p.pressed))
+                .child(
+                    div()
+                        .w(px(28.))
+                        .h(px(28.))
+                        .rounded(px(8.))
+                        .bg(p.content_bg)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(Icon::new(icon).size(px(14.5)).text_color(if lit { p.accent } else { p.text_secondary })),
+                )
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(label))
+                        .child(div().text_size(px(10.5)).text_color(if lit { p.accent } else { p.text_secondary }).child(state)),
+                )
+        };
+
+        let quick_strip = h_flex()
+            .w_full()
+            .gap_2p5()
+            .pb_1()
+            .child(quick_pill("sa-q-shell", L::Power, "EasyShell", if dock_on { "Active" } else { "Paused" }, dock_on).on_click(move |_, _, cx| {
+                let next = !dock_on;
+                settings::update(cx, |st| st.dock_enabled = next);
+                if !next {
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(1200));
+                        crate::shell::taskbar_hide::emergency_restore_now();
+                    });
+                }
+            }))
+            .child(quick_pill("sa-q-bar", L::PanelTop, "EasyBar", if bar_on { "Enabled" } else { "Top Pill" }, bar_on).on_click(move |_, _, cx| {
+                settings::update(cx, |st| {
+                    st.dock_layout_mode = DockLayoutMode::EdgeAndTopPill;
+                    st.dock_top_pill.menu_bar_mode = !bar_on;
+                });
+            }))
+            .child(quick_pill("sa-q-tb", L::EyeOff, "Taskbar", if tb_hidden { "Hidden" } else { "Visible" }, tb_hidden).on_click(move |_, _, cx| {
+                settings::update(cx, |st| st.shell_hide_taskbar = !tb_hidden);
+            }))
+            .when(cons_supported, |d| {
+                let v = view_weak.clone();
+                d.child(quick_pill("sa-q-bypass", L::ShieldCheck, "Bypass 80%", if cons_on { "Active" } else { "Off" }, cons_on).on_click(move |_, _, cx| {
+                    let target = !cons_on;
+                    let v = v.clone();
+                    cx.spawn(async move |cx| {
+                        let next = cx
+                            .background_executor()
+                            .spawn(async move {
+                                rf_win::dock::sysmon::set_conservation(target)
+                                    .unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
+                            })
+                            .await;
+                        let _ = cx.update(|cx| {
+                            let _ = v.update(cx, |me, cx| {
+                                me.conservation = next;
+                                cx.notify();
+                            });
+                        });
+                    })
+                    .detach();
+                }))
+            });
 
         v_flex()
             .size_full()
@@ -1238,7 +1341,7 @@ impl Render for SettingsAppView {
                     .min_h_0()
                     .child(
                         v_flex()
-                            .w(px(248.))
+                            .w(px(256.))
                             .h_full()
                             .flex_shrink_0()
                             .p_3()
@@ -1248,44 +1351,95 @@ impl Render for SettingsAppView {
                             .border_color(p.divider)
                             .child(
                                 h_flex()
-                                    .px_2()
-                                    .pt_1()
-                                    .pb_2()
+                                    .p_2p5()
+                                    .mb_1()
                                     .gap_3()
                                     .items_center()
+                                    .rounded(px(11.))
+                                    .bg(p.content_bg)
+                                    .border_1()
+                                    .border_color(p.divider)
                                     .children(logo_hero)
                                     .child(
                                         v_flex()
+                                            .flex_1()
+                                            .min_w_0()
                                             .gap_0p5()
                                             .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyShell Hub"))
-                                            .child(div().text_xs().text_color(p.text_secondary).child(format!("v{}", env!("CARGO_PKG_VERSION")))),
+                                            .child(
+                                                h_flex()
+                                                    .gap_1p5()
+                                                    .items_center()
+                                                    .child(
+                                                        div()
+                                                            .w(px(7.))
+                                                            .h(px(7.))
+                                                            .rounded_full()
+                                                            .bg(if dock_on { rgb(0x22C55E) } else { rgb(0x64748B) }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(p.text_secondary)
+                                                            .child(format!("{} · v{}", if dock_on { "Active" } else { "Paused" }, env!("CARGO_PKG_VERSION"))),
+                                                    ),
+                                            ),
                                     ),
                             )
                             .child(search_bar)
                             .children(nav_elements)
                             .child(div().flex_1())
                             .child(
-                                div().pt_2().border_t_1().border_color(p.divider).child(
-                                    h_flex()
-                                        .id("sa-launch-dock")
-                                        .w_full()
-                                        .h(px(34.))
-                                        .px_3()
-                                        .gap_2()
-                                        .items_center()
-                                        .rounded(theme::RADIUS_SM)
-                                        .bg(p.hover)
-                                        .hover(|st| st.bg(p.pressed))
-                                        .cursor_pointer()
-                                        .child(Icon::new(L::Power).size(px(14.)).text_color(p.accent))
-                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Launch / Restart EasyShell"))
-                                        .on_click(|_, _, cx| {
-                                            if !cx.global::<Settings>().dock_enabled {
-                                                settings::update(cx, |st| st.dock_enabled = true);
-                                            }
-                                            crate::dock::control::launch_or_restart_dock();
-                                        }),
-                                ),
+                                v_flex()
+                                    .pt_2p5()
+                                    .gap_1p5()
+                                    .border_t_1()
+                                    .border_color(p.divider)
+                                    .child(
+                                        h_flex()
+                                            .id("sa-launch-dock")
+                                            .w_full()
+                                            .h(px(36.))
+                                            .px_3()
+                                            .gap_2()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(9.))
+                                            .bg(p.selection)
+                                            .border_1()
+                                            .border_color(p.selection_border)
+                                            .hover(|st| st.bg(p.pressed))
+                                            .cursor_pointer()
+                                            .child(Icon::new(L::Power).size(px(14.)).text_color(p.accent))
+                                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child("Launch / Restart EasyShell"))
+                                            .on_click(|_, _, cx| {
+                                                if !cx.global::<Settings>().dock_enabled {
+                                                    settings::update(cx, |st| st.dock_enabled = true);
+                                                }
+                                                crate::dock::control::launch_or_restart_dock();
+                                            }),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .id("sa-sidebar-restore-tb")
+                                            .w_full()
+                                            .h(px(30.))
+                                            .px_3()
+                                            .gap_2()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(8.))
+                                            .bg(p.content_bg)
+                                            .border_1()
+                                            .border_color(p.divider)
+                                            .hover(|st| st.bg(p.hover))
+                                            .cursor_pointer()
+                                            .child(Icon::new(L::RotateCcw).size(px(12.5)).text_color(p.text_secondary))
+                                            .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(p.text_secondary).child("Restore Windows Taskbar"))
+                                            .on_click(|_, _, _| {
+                                                crate::shell::taskbar_hide::emergency_restore_now();
+                                            }),
+                                    ),
                             ),
                     )
                     .child(
@@ -1299,8 +1453,9 @@ impl Render for SettingsAppView {
                             .py_5()
                             .child(
                                 v_flex()
-                                    .max_w(px(740.))
+                                    .max_w(px(760.))
                                     .gap_3()
+                                    .when(!searching, |d| d.child(quick_strip))
                                     .when(searching, |d| {
                                         d.child(
                                             v_flex()
@@ -1372,11 +1527,33 @@ impl Render for SettingsAppView {
                                     })
                                     .when(!searching, |d| {
                                         d.child(
-                                            v_flex()
-                                                .pb_2()
-                                                .gap_1()
-                                                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(active.title()))
-                                                .child(div().text_sm().text_color(p.text_secondary).child(active.subtitle())),
+                                            h_flex()
+                                                .pb_3()
+                                                .mb_1()
+                                                .gap_3()
+                                                .items_center()
+                                                .border_b_1()
+                                                .border_color(p.divider)
+                                                .child(
+                                                    div()
+                                                        .w(px(40.))
+                                                        .h(px(40.))
+                                                        .rounded(px(11.))
+                                                        .bg(p.selection)
+                                                        .border_1()
+                                                        .border_color(p.selection_border)
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .flex_shrink_0()
+                                                        .child(Icon::new(active.icon()).size(px(19.)).text_color(p.accent)),
+                                                )
+                                                .child(
+                                                    v_flex()
+                                                        .gap_0p5()
+                                                        .child(div().text_size(px(21.)).font_weight(FontWeight::BOLD).child(active.title()))
+                                                        .child(div().text_sm().text_color(p.text_secondary).child(active.subtitle())),
+                                                ),
                                         )
                                         .children(items)
                                     }),

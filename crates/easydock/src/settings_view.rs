@@ -157,15 +157,28 @@ pub(crate) fn card_body(
             h_flex()
                 .flex_1()
                 .min_w(px(WORDS_MIN + 34.))
-                .gap_4()
+                .gap_3p5()
                 .items_center()
-                .child(Icon::new(icon).size(px(18.)).flex_shrink_0().text_color(p.text))
+                .child(
+                    div()
+                        .w(px(34.))
+                        .h(px(34.))
+                        .rounded(px(9.))
+                        .bg(p.content_bg)
+                        .border_1()
+                        .border_color(p.divider)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(Icon::new(icon).size(px(16.5)).text_color(p.accent)),
+                )
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
                         .gap_0p5()
-                        .child(div().text_sm().child(title))
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).child(title))
                         .children(desc.map(|d| div().text_xs().text_color(p.text_secondary).child(d))),
                 ),
         )
@@ -173,7 +186,7 @@ pub(crate) fn card_body(
 }
 
 pub(crate) fn shell(p: &Palette) -> Div {
-    v_flex().w_full().rounded(theme::RADIUS).bg(p.hover).border_1().border_color(p.border)
+    v_flex().w_full().rounded(px(12.)).bg(p.hover).border_1().border_color(p.border)
 }
 
 pub(crate) fn card(
@@ -195,13 +208,19 @@ pub(crate) fn card(
 }
 
 pub(crate) fn section(p: &Palette, title: &str) -> AnyElement {
-    div()
-        .pt_3()
+    h_flex()
+        .pt_4()
         .pb_1()
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_secondary)
-        .child(title.to_string())
+        .gap_2()
+        .items_center()
+        .child(div().w(px(3.)).h(px(11.)).rounded_full().bg(p.accent))
+        .child(
+            div()
+                .text_size(px(11.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.text_secondary)
+                .child(title.to_string()),
+        )
         .into_any_element()
 }
 
