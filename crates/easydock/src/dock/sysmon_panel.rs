@@ -231,8 +231,11 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
     let w_px = (CARD_W * scale).round() as i32;
     let h_px = (card_h * scale).round() as i32;
     let gap = (8.0 * scale).round() as i32;
-    let center_x = glass_rect.left + glass_rect.width() / 2;
-    let left = (center_x - w_px / 2).clamp(work.left + gap, (work.right - gap - w_px).max(work.left));
+    let anchor_x = geo::cursor()
+        .map(|(x, _)| x)
+        .filter(|&x| x >= glass_rect.left - 32 && x <= glass_rect.right + 32)
+        .unwrap_or(glass_rect.left + glass_rect.width() / 2);
+    let left = (anchor_x - w_px / 2).clamp(work.left + gap, (work.right - gap - w_px).max(work.left));
     let top = (glass_rect.bottom + gap).min((work.bottom - gap - h_px).max(work.top));
     let target = Rect::from_xywh(left, top, w_px.max(1), h_px.max(1));
 
