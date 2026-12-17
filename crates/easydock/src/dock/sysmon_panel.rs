@@ -1,11 +1,10 @@
-//! EasyStats Menus — macOS iStat Menus + AlDente-inspired performance, sensor,
-//! memory, EasyBattery (Lenovo Conservation/Bypass Charging), and EasyAwake dialog
-//! anchored below the Top-Center Pill.
+//! EasyStats Menus & EasyBattery — macOS iStat Menus + AlDente-inspired performance,
+//! sensor, memory, Lenovo Conservation/Bypass Charging, 40°C Heat Protection, Top Up
+//! force charging, and EasyAwake dialog anchored below the Top-Center Pill.
 //!
 //! - Uses `PopupGlass::start_dock_panel` + full-window `dock_panel_fill` so its edges, corners,
 //!   and frosted glass match Control Center, Calendar, and Notifications identically (no close `X`).
-//! - Top segmented tab bar (`CPU`, `Memory`, `Sensors`, `EasyBattery`) is always pinned at the top
-//!   so all system component details are 1-click accessible and never clipped.
+//! - Top segmented tab bar (`CPU`, `Memory`, `Sensors`, `Battery`) is always pinned at the top.
 //! - Zero CPU when closed (polling & click-outside tasks drop on hide).
 
 use std::cell::RefCell;
@@ -30,9 +29,11 @@ use super::host::{self, Kind, MonId};
 use super::popup_win;
 use crate::glass_watch::{self, PopupGlass};
 
-const CARD_W: f32 = 356.0;
-const CARD_H: f32 = 572.0;
+const CARD_W: f32 = 368.0;
+const CARD_H: f32 = 620.0;
 const HISTORY_LEN: usize = 48;
+const HEAT_LIMIT_C: f32 = 40.0;
+const HEAT_RESUME_C: f32 = 38.0;
 const CLICK_WATCH_EVERY: Duration = Duration::from_millis(45);
 const REFRESH_EVERY: Duration = Duration::from_secs(1);
 
@@ -105,6 +106,9 @@ struct SysMonHost {
     sampler: Sampler,
     snap: Snapshot,
     cpu_history: VecDeque<(u8, u8)>,
+    heat_protection: bool,
+    heat_tripped: bool,
+    top_up_force: bool,
 }
 
 impl Global for SysMonHost {}
@@ -122,6 +126,9 @@ fn host_mut(cx: &mut App) -> &mut SysMonHost {
             sampler: Sampler::new(),
             snap: Snapshot::default(),
             cpu_history: VecDeque::from(vec![(0u8, 0u8); HISTORY_LEN]),
+            heat_protection: true,
+            heat_tripped: false,
+            top_up_force: false,
         });
     }
     cx.global_mut::<SysMonHost>()
@@ -132,6 +139,35 @@ fn push_history(hist: &mut VecDeque<(u8, u8)>, user: u8, sys: u8) {
         hist.pop_front();
     }
     hist.push_back((user, sys));
+}
+
+/// Evaluates 40°C Heat Protection: pauses charging (enables Lenovo Bypass/Conservation)
+/// when battery temp >= 40°C unless Top Up force-charging is turned ON.
+fn enforce_heat_protection(st: &mut SysMonHost, snap: &mut Snapshot) -> Option<String> {
+    let Some(temp_c) = snap.battery.temp_c else {
+        return None;
+    };
+    if !st.heat_protection {
+        st.heat_tripped = false;
+        return None;
+    }
+    if st.top_up_force {
+        // Top Up explicitly overrides Heat Protection to force charging.
+        st.heat_tripped = false;
+        return None;
+    }
+    if temp_c >= HEAT_LIMIT_C {
+        st.heat_tripped = true;
+        if snap.conservation.supported && !snap.conservation.conservation_on {
+            if let Ok(next) = sysmon::set_conservation(true) {
+                snap.conservation = next;
+                return Some(format!("Heat Protection ({temp_c:.0}°C ≥ 40°C): charging paused via Bypass"));
+            }
+        }
+    } else if temp_c <= HEAT_RESUME_C {
+        st.heat_tripped = false;
+    }
+    None
 }
 
 pub fn is_shown(cx: &App) -> bool {
@@ -176,15 +212,16 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
     let Some((scale, work)) = host::home_work(cx) else { return };
     let island_glass = host::island_glass(Kind::Right, cx).unwrap_or_else(|| Rc::new(RefCell::new(IslandGlass::new())));
 
-    let snap = host_mut(cx).sampler.sample();
-    let history = {
+    let mut snap = host_mut(cx).sampler.sample();
+    let (history, heat_on, heat_tripped, top_up_force, heat_note) = {
         let st = host_mut(cx);
+        let note = enforce_heat_protection(st, &mut snap);
         st.snap = snap.clone();
         push_history(&mut st.cpu_history, snap.cpu_user_pct, snap.cpu_system_pct);
-        st.cpu_history.clone()
+        (st.cpu_history.clone(), st.heat_protection, st.heat_tripped, st.top_up_force, note)
     };
 
-    let max_h = ((work.bottom - work.top) as f32 / scale - 24.0).max(400.0);
+    let max_h = ((work.bottom - work.top) as f32 / scale - 20.0).max(420.0);
     let card_h = CARD_H.min(max_h);
     let w_px = (CARD_W * scale).round() as i32;
     let h_px = (card_h * scale).round() as i32;
@@ -211,7 +248,7 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
                 move |window, _cx| {
                     let hwnd = crate::look::window::hwnd_of(window);
                     let _ = island::make_popup(hwnd);
-                    SysMonView::new(hwnd, ig, init_snap, init_hist)
+                    SysMonView::new(hwnd, ig, init_snap, init_hist, heat_on, heat_tripped, top_up_force)
                 },
                 cx,
             ) else {
@@ -239,6 +276,12 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
         v.snap = snap;
         v.cpu_history = history;
         v.awake_on = toggles::is_awake();
+        v.heat_protection = heat_on;
+        v.heat_tripped = heat_tripped;
+        v.top_up_force = top_up_force;
+        if let Some(n) = heat_note {
+            v.status_note = Some(n);
+        }
         if let Some(t) = select_tab {
             v.tab = t;
         }
@@ -300,18 +343,25 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
                         return false;
                     }
                     let handle = st.handle;
-                    let next_snap = host_mut(cx).sampler.sample();
-                    let next_hist = {
+                    let mut next_snap = host_mut(cx).sampler.sample();
+                    let (next_hist, heat_on, heat_tripped, top_up_force, heat_note) = {
                         let hm = host_mut(cx);
+                        let note = enforce_heat_protection(hm, &mut next_snap);
                         hm.snap = next_snap.clone();
                         push_history(&mut hm.cpu_history, next_snap.cpu_user_pct, next_snap.cpu_system_pct);
-                        hm.cpu_history.clone()
+                        (hm.cpu_history.clone(), hm.heat_protection, hm.heat_tripped, hm.top_up_force, note)
                     };
                     if let Some(h) = handle {
                         let _ = h.update(cx, |v, _, cx| {
                             v.snap = next_snap;
                             v.cpu_history = next_hist;
                             v.awake_on = toggles::is_awake();
+                            v.heat_protection = heat_on;
+                            v.heat_tripped = heat_tripped;
+                            v.top_up_force = top_up_force;
+                            if let Some(n) = heat_note {
+                                v.status_note = Some(n);
+                            }
                             cx.notify();
                         });
                     }
@@ -336,12 +386,23 @@ struct SysMonView {
     tab: Tab,
     battery_flow_expanded: bool,
     awake_on: bool,
+    heat_protection: bool,
+    heat_tripped: bool,
+    top_up_force: bool,
     status_note: Option<String>,
     open_spring: AnimSpring,
 }
 
 impl SysMonView {
-    fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>, snap: Snapshot, cpu_history: VecDeque<(u8, u8)>) -> Self {
+    fn new(
+        hwnd: isize,
+        island: Rc<RefCell<IslandGlass>>,
+        snap: Snapshot,
+        cpu_history: VecDeque<(u8, u8)>,
+        heat_protection: bool,
+        heat_tripped: bool,
+        top_up_force: bool,
+    ) -> Self {
         Self {
             hwnd,
             glass: None,
@@ -352,16 +413,23 @@ impl SysMonView {
             tab: Tab::Cpu,
             battery_flow_expanded: false,
             awake_on: toggles::is_awake(),
+            heat_protection,
+            heat_tripped,
+            top_up_force,
             status_note: None,
             open_spring: AnimSpring::new(220.0, 0.0),
         }
     }
 
-    fn toggle_conservation(&mut self, cx: &mut Context<Self>) {
+    fn toggle_bypass(&mut self, cx: &mut Context<Self>) {
         let target = !self.snap.conservation.conservation_on;
         match sysmon::set_conservation(target) {
             Ok(next) => {
                 self.snap.conservation = next;
+                if next.conservation_on {
+                    self.top_up_force = false;
+                    host_mut(cx).top_up_force = false;
+                }
                 self.status_note = Some(if next.conservation_on {
                     "Bypass / Conservation Mode ON (~80% limit)".into()
                 } else {
@@ -376,28 +444,56 @@ impl SysMonView {
     }
 
     fn toggle_top_up(&mut self, cx: &mut Context<Self>) {
-        // Top Up: disable conservation if active, or toggle Rapid Charge!
-        if self.snap.conservation.conservation_on {
-            match sysmon::set_conservation(false) {
-                Ok(next) => {
-                    self.snap.conservation = next;
-                    self.status_note = Some("Top Up: Bypass disabled to charge to 100%".into());
+        let next_force = !self.top_up_force;
+        self.top_up_force = next_force;
+        host_mut(cx).top_up_force = next_force;
+
+        if next_force {
+            // Top Up ON: disable Bypass and force charging (even overriding 40°C Heat Protection!)
+            self.heat_tripped = false;
+            host_mut(cx).heat_tripped = false;
+            if self.snap.conservation.conservation_on {
+                match sysmon::set_conservation(false) {
+                    Ok(next) => {
+                        self.snap.conservation = next;
+                        self.status_note = Some("Top Up ON — Bypass disabled & force charging to 100%".into());
+                    }
+                    Err(err) => self.status_note = Some(err),
                 }
-                Err(err) => self.status_note = Some(err),
+            } else {
+                self.status_note = Some("Top Up ON — Force charging to 100% (overrides Heat Guard)".into());
             }
         } else {
-            let target = !self.snap.conservation.rapid_charge_on;
-            match sysmon::set_rapid_charge(target) {
-                Ok(next) => {
-                    self.snap.conservation = next;
-                    self.status_note = Some(if next.rapid_charge_on {
-                        "Rapid Charge enabled".into()
-                    } else {
-                        "Standard Charge enabled".into()
-                    });
-                }
-                Err(err) => self.status_note = Some(err),
-            }
+            // Top Up OFF: re-check Heat Protection immediately
+            let mut snap_copy = self.snap.clone();
+            let note = {
+                let st = host_mut(cx);
+                enforce_heat_protection(st, &mut snap_copy)
+            };
+            self.snap = snap_copy;
+            self.heat_tripped = host_mut(cx).heat_tripped;
+            self.status_note = note.or_else(|| Some("Top Up OFF — normal charging rules active".into()));
+        }
+        cx.notify();
+    }
+
+    fn toggle_heat_protection(&mut self, cx: &mut Context<Self>) {
+        let next = !self.heat_protection;
+        self.heat_protection = next;
+        host_mut(cx).heat_protection = next;
+        if next {
+            let mut snap_copy = self.snap.clone();
+            let note = {
+                let st = host_mut(cx);
+                enforce_heat_protection(st, &mut snap_copy)
+            };
+            self.snap = snap_copy;
+            self.heat_tripped = host_mut(cx).heat_tripped;
+            self.status_note = note.or_else(|| Some("Heat Protection ON — pauses charging at ≥ 40°C".into()));
+        } else {
+            self.heat_tripped = false;
+            host_mut(cx).heat_tripped = false;
+            self.status_note = Some("Heat Protection OFF".into());
         }
         cx.notify();
     }
@@ -518,12 +614,26 @@ fn mini_ring(size: f32, stroke: f32, frac: f32, color_rgb: u32, track: Hsla) -> 
         )
 }
 
+fn toggle_pill(on: bool, accent_rgb: u32, track: Hsla) -> impl IntoElement {
+    let bg: Hsla = if on { rgb(accent_rgb).into() } else { track };
+    h_flex()
+        .w(px(30.0))
+        .h(px(16.0))
+        .px(px(2.0))
+        .rounded_full()
+        .bg(bg)
+        .items_center()
+        .when(on, |d| d.justify_end())
+        .when(!on, |d| d.justify_start())
+        .child(div().w(px(12.0)).h(px(12.0)).rounded_full().bg(rgb(0xFFFFFF)))
+}
+
 fn cpu_history_chart(history: Vec<(u8, u8)>, track: Hsla) -> impl IntoElement {
     let user_col: Hsla = rgb(CYAN_RGB).into();
     let sys_col: Hsla = rgb(RED_RGB).into();
     div()
         .w_full()
-        .h(px(52.0))
+        .h(px(58.0))
         .flex_shrink_0()
         .rounded(px(6.0))
         .child(
@@ -649,7 +759,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fg: Hsla, track: Hsla
     v_flex()
         .w_full()
         .flex_1()
-        .gap(px(6.5))
+        .gap(px(7.0))
         .child(
             h_flex()
                 .w_full()
@@ -689,13 +799,13 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fg: Hsla, track: Hsla
                 .items_center()
                 .children(rings.iter().enumerate().map(|(i, &pct)| {
                     let col = if pct >= 70 { RED_RGB } else if i < 2 && pct >= 45 { RED_RGB } else { CYAN_RGB };
-                    mini_ring(24.0, 3.0, f32::from(pct) / 100.0, col, track)
+                    mini_ring(25.0, 3.0, f32::from(pct) / 100.0, col, track)
                 })),
         )
         .child(
             v_flex()
                 .w_full()
-                .gap(px(1.5))
+                .gap(px(2.0))
                 .child(dot_kv_row(RED_RGB, "Primary Cores", format!("{first_avg}%"), fg))
                 .child(dot_kv_row(CYAN_RGB, "Secondary Cores", format!("{second_avg}%"), fg)),
         )
@@ -703,7 +813,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fg: Hsla, track: Hsla
         .child(
             v_flex()
                 .w_full()
-                .gap(px(2.5))
+                .gap(px(3.0))
                 .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("PROCESSES"))
                 .children(s.top_cpu_procs.iter().take(5).map(|p| {
                     h_flex()
@@ -718,7 +828,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fg: Hsla, track: Hsla
         .child(
             v_flex()
                 .w_full()
-                .gap(px(4.0))
+                .gap(px(4.5))
                 .child(
                     h_flex()
                         .w_full()
@@ -729,7 +839,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fg: Hsla, track: Hsla
                             div()
                                 .text_size(px(10.0))
                                 .text_color(Hsla { a: 0.72, ..fg })
-                                .child(if s.gpu_name.is_empty() { "Integrated".into() } else { s.gpu_name.chars().take(24).collect::<String>() }),
+                                .child(if s.gpu_name.is_empty() { "Integrated".into() } else { s.gpu_name.chars().take(26).collect::<String>() }),
                         ),
                 )
                 .child(
@@ -737,17 +847,17 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fg: Hsla, track: Hsla
                         .w_full()
                         .justify_between()
                         .items_center()
-                        .child(ring_gauge(58.0, 4.2, vec![(f32::from(gpu_util) / 100.0, CYAN_RGB)], track, format!("{gpu_util}%"), Some("GPU".into()), fg, 12.0, 8.0))
-                        .child(ring_gauge(58.0, 4.2, vec![(f32::from(s.gpu_pct) / 100.0, CYAN_RGB)], track, format!("{}%", s.gpu_pct), Some("MEM".into()), fg, 12.0, 8.0))
-                        .child(ring_gauge(58.0, 4.2, vec![(gpu_tmp_frac, CYAN_RGB)], track, gpu_tmp_str, Some("TMP".into()), fg, 12.0, 8.0))
-                        .child(ring_gauge(58.0, 4.2, vec![(fourth_frac, CYAN_RGB)], track, fourth_val, Some(fourth_lbl.into()), fg, 11.5, 8.0)),
+                        .child(ring_gauge(62.0, 4.4, vec![(f32::from(gpu_util) / 100.0, CYAN_RGB)], track, format!("{gpu_util}%"), Some("GPU".into()), fg, 12.0, 8.0))
+                        .child(ring_gauge(62.0, 4.4, vec![(f32::from(s.gpu_pct) / 100.0, CYAN_RGB)], track, format!("{}%", s.gpu_pct), Some("MEM".into()), fg, 12.0, 8.0))
+                        .child(ring_gauge(62.0, 4.4, vec![(gpu_tmp_frac, CYAN_RGB)], track, gpu_tmp_str, Some("TMP".into()), fg, 12.0, 8.0))
+                        .child(ring_gauge(62.0, 4.4, vec![(fourth_frac, CYAN_RGB)], track, fourth_val, Some(fourth_lbl.into()), fg, 11.5, 8.0)),
                 ),
         )
         .child(section_divider(sep))
         .child(
             v_flex()
                 .w_full()
-                .gap(px(2.0))
+                .gap(px(2.5))
                 .child(kv_row("LOAD", format!("{:.2}  {:.2}  {:.2}", s.load_avg[0], s.load_avg[1], s.load_avg[2]), fg))
                 .child(kv_row("UPTIME", sysmon::format_uptime(s.uptime_secs), fg)),
         )
@@ -764,33 +874,33 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
     v_flex()
         .w_full()
         .flex_1()
-        .gap(px(9.0))
+        .gap(px(10.0))
         .child(
             h_flex()
                 .w_full()
                 .justify_around()
                 .items_center()
-                .py(px(4.0))
+                .py(px(6.0))
                 .child(ring_gauge(
-                    108.0,
+                    112.0,
                     8.0,
                     vec![(f32::from(s.ram_pressure_pct) / 100.0, pressure_col)],
                     track,
                     format!("{}%", s.ram_pressure_pct),
                     Some("PRESSURE".into()),
                     fg,
-                    21.0,
+                    22.0,
                     9.0,
                 ))
                 .child(ring_gauge(
-                    108.0,
+                    112.0,
                     8.0,
                     vec![(app_f, CYAN_RGB), (kern_f, RED_RGB), (cache_f, BLUE_RGB)],
                     track,
                     format!("{}%", s.ram_pct),
                     Some("MEMORY".into()),
                     fg,
-                    21.0,
+                    22.0,
                     9.0,
                 )),
         )
@@ -798,7 +908,7 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
         .child(
             v_flex()
                 .w_full()
-                .gap(px(4.5))
+                .gap(px(5.0))
                 .child(dot_kv_row(CYAN_RGB, "App", format!("{:.1} GB", s.ram_app_gb), fg))
                 .child(dot_kv_row(RED_RGB, "Wired (Kernel)", format!("{:.1} GB", s.ram_kernel_gb), fg))
                 .child(dot_kv_row(BLUE_RGB, "Cached", format!("{:.1} GB", s.ram_cached_gb), fg))
@@ -808,7 +918,7 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
         .child(
             v_flex()
                 .w_full()
-                .gap(px(4.0))
+                .gap(px(4.5))
                 .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("PROCESSES"))
                 .children(s.top_mem_procs.iter().take(5).map(|p| {
                     h_flex()
@@ -823,7 +933,7 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
         .child(
             v_flex()
                 .w_full()
-                .gap(px(4.5))
+                .gap(px(5.0))
                 .child(kv_row("SWAP / PAGEFILE", format!("{:.1} / {:.1} GB", s.swap_used_gb, s.swap_total_gb), fg))
                 .child(kv_row("DISK C:", format!("{:.0} / {:.0} GB ({}%)", s.disk_used_gb, s.disk_total_gb, s.disk_pct), fg)),
         )
@@ -849,26 +959,26 @@ fn render_sensors_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElem
     v_flex()
         .w_full()
         .flex_1()
-        .gap(px(7.5))
+        .gap(px(8.0))
         .child(
             h_flex()
                 .w_full()
                 .justify_around()
                 .items_center()
-                .child(ring_gauge(74.0, 4.8, vec![(cpu_f, CYAN_RGB)], track, cpu_t, Some(cpu_sub), fg, 14.5, 8.5))
-                .child(ring_gauge(74.0, 4.8, vec![(gpu_f, CYAN_RGB)], track, gpu_t, Some(gpu_sub), fg, 14.5, 8.5))
-                .child(ring_gauge(74.0, 4.8, vec![(fan_f, CYAN_RGB)], track, fan_txt, Some("FANS".into()), fg, 13.5, 8.5)),
+                .child(ring_gauge(78.0, 5.0, vec![(cpu_f, CYAN_RGB)], track, cpu_t, Some(cpu_sub), fg, 15.0, 8.5))
+                .child(ring_gauge(78.0, 5.0, vec![(gpu_f, CYAN_RGB)], track, gpu_t, Some(gpu_sub), fg, 15.0, 8.5))
+                .child(ring_gauge(78.0, 5.0, vec![(fan_f, CYAN_RGB)], track, fan_txt, Some("FANS".into()), fg, 14.0, 8.5)),
         )
         .child(section_divider(sep))
         .child(
             v_flex()
                 .w_full()
-                .gap(px(3.5))
+                .gap(px(4.0))
                 .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("TEMPERATURE"))
                 .when(s.sensors.is_empty(), |d| {
                     d.child(div().text_size(px(11.0)).text_color(Hsla { a: 0.60, ..fg }).child("No ACPI thermal zones exposed"))
                 })
-                .children(s.sensors.iter().take(6).map(|sensor| {
+                .children(s.sensors.iter().take(7).map(|sensor| {
                     let frac = (sensor.temp_c / 100.0).clamp(0.0, 1.0);
                     let col = sysmon::temp_color_rgb(sensor.temp_c);
                     h_flex()
@@ -889,7 +999,7 @@ fn render_sensors_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElem
         .child(
             v_flex()
                 .w_full()
-                .gap(px(2.5))
+                .gap(px(3.0))
                 .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("POWER"))
                 .child(kv_row("Battery", if b.present { format!("{:+.1} W", b.power_w) } else { "--".into() }, fg))
                 .when_some(s.gpu_power_w, |d, gw| d.child(kv_row("Graphics", format!("{gw:.1} W"), fg))),
@@ -898,7 +1008,7 @@ fn render_sensors_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElem
         .child(
             v_flex()
                 .w_full()
-                .gap(px(2.5))
+                .gap(px(3.0))
                 .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("VOLTAGE & AMPERAGE"))
                 .child(kv_row("Battery Voltage", if b.present && b.voltage_v > 0.0 { format!("{:.2} V", b.voltage_v) } else { "--".into() }, fg))
                 .child(kv_row("Battery Current", if b.present { format!("{:+.2} A", b.current_a) } else { "--".into() }, fg)),
@@ -907,7 +1017,7 @@ fn render_sensors_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElem
         .child(
             v_flex()
                 .w_full()
-                .gap(px(2.5))
+                .gap(px(3.0))
                 .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("FREQUENCY"))
                 .child(kv_row("CPU Current", s.cpu_ghz.map_or_else(|| "--".into(), |g| format!("{g:.2} GHz")), fg))
                 .child(kv_row("CPU Max", s.cpu_max_ghz.map_or_else(|| "--".into(), |g| format!("{g:.2} GHz")), fg))
@@ -920,6 +1030,9 @@ fn render_easybattery_tab(
     s: &Snapshot,
     expanded: bool,
     awake_on: bool,
+    heat_protection: bool,
+    heat_tripped: bool,
+    top_up_force: bool,
     status_note: Option<&str>,
     fg: Hsla,
     chip_bg: Hsla,
@@ -930,84 +1043,176 @@ fn render_easybattery_tab(
     let b = &s.battery;
     let c: ConservationState = s.conservation;
     let cons_on = c.conservation_on;
-    let rapid_on = c.rapid_charge_on;
 
-    let cons_bg: Hsla = if cons_on { Hsla { a: 0.24, ..rgb(GREEN_RGB).into() } } else { chip_bg };
-    let cons_border: Hsla = if cons_on { Hsla { a: 0.65, ..rgb(GREEN_RGB).into() } } else { sep };
+    let cons_bg: Hsla = if cons_on { Hsla { a: 0.22, ..rgb(GREEN_RGB).into() } } else { chip_bg };
+    let cons_border: Hsla = if cons_on { Hsla { a: 0.68, ..rgb(GREEN_RGB).into() } } else { sep };
     let cons_fg: Hsla = if cons_on { rgb(GREEN_RGB).into() } else { fg };
 
-    let topup_bg: Hsla = if rapid_on { Hsla { a: 0.24, ..rgb(AMBER_RGB).into() } } else { chip_bg };
-    let topup_border: Hsla = if rapid_on { Hsla { a: 0.65, ..rgb(AMBER_RGB).into() } } else { sep };
-    let topup_fg: Hsla = if rapid_on { rgb(AMBER_RGB).into() } else { fg };
+    let topup_bg: Hsla = if top_up_force { Hsla { a: 0.24, ..rgb(AMBER_RGB).into() } } else { chip_bg };
+    let topup_border: Hsla = if top_up_force { Hsla { a: 0.70, ..rgb(AMBER_RGB).into() } } else { sep };
+    let topup_fg: Hsla = if top_up_force { rgb(AMBER_RGB).into() } else { fg };
 
-    let awake_bg: Hsla = if awake_on { Hsla { a: 0.22, ..rgb(AMBER_RGB).into() } } else { chip_bg };
-    let awake_border: Hsla = if awake_on { Hsla { a: 0.60, ..rgb(AMBER_RGB).into() } } else { sep };
+    let awake_bg: Hsla = if awake_on { Hsla { a: 0.18, ..rgb(AMBER_RGB).into() } } else { chip_bg };
+    let awake_border: Hsla = if awake_on { Hsla { a: 0.55, ..rgb(AMBER_RGB).into() } } else { sep };
     let awake_fg: Hsla = if awake_on { rgb(AMBER_RGB).into() } else { fg };
 
-    let pct_frac = (f32::from(b.pct.min(100)) / 100.0).clamp(0.0, 1.0);
-    let bar_fill: Hsla = if cons_on && b.on_ac {
-        rgb(GREEN_RGB).into()
-    } else if b.pct <= 20 {
-        rgb(RED_RGB).into()
+    let bat_temp_c = b.temp_c;
+    let bat_temp_hot = bat_temp_c.is_some_and(|t| t >= HEAT_LIMIT_C);
+    let heat_col_rgb = if heat_tripped {
+        RED_RGB
+    } else if top_up_force && bat_temp_hot {
+        AMBER_RGB
+    } else if heat_protection {
+        CYAN_RGB
     } else {
-        rgb(CYAN_RGB).into()
+        0x94A3B8
+    };
+    let heat_bg: Hsla = if heat_tripped {
+        Hsla { a: 0.20, ..rgb(RED_RGB).into() }
+    } else if heat_protection {
+        Hsla { a: 0.12, ..rgb(CYAN_RGB).into() }
+    } else {
+        chip_bg
+    };
+    let heat_border: Hsla = if heat_tripped {
+        Hsla { a: 0.62, ..rgb(RED_RGB).into() }
+    } else if heat_protection {
+        Hsla { a: 0.38, ..rgb(CYAN_RGB).into() }
+    } else {
+        sep
+    };
+    let heat_fg: Hsla = if heat_tripped || heat_protection { rgb(heat_col_rgb).into() } else { fg };
+    let heat_temp_str = bat_temp_c.map_or_else(|| "--°C".into(), |t| format!("{t:.0}°C"));
+    let heat_state_str = if !heat_protection {
+        "OFF".into()
+    } else if top_up_force && bat_temp_hot {
+        format!("{heat_temp_str} · Force Override")
+    } else if heat_tripped {
+        format!("{heat_temp_str} · Paused ≥40°C")
+    } else {
+        format!("{heat_temp_str} · Guard 40°C")
+    };
+
+    let pct_frac = (f32::from(b.pct.min(100)) / 100.0).clamp(0.0, 1.0);
+    let bar_rgb = if heat_tripped {
+        RED_RGB
+    } else if top_up_force {
+        AMBER_RGB
+    } else if cons_on && b.on_ac {
+        GREEN_RGB
+    } else if b.pct <= 20 {
+        RED_RGB
+    } else {
+        CYAN_RGB
+    };
+    let bar_fill: Hsla = rgb(bar_rgb).into();
+
+    let bar_pill_text = if heat_tripped {
+        "Heat Guard"
+    } else if top_up_force {
+        "Force Charge"
+    } else if cons_on && b.on_ac {
+        "Bypass Active"
+    } else if b.charging {
+        "Charging"
+    } else if b.discharging {
+        "On Battery"
+    } else {
+        "AC Power"
     };
 
     let total_w = b.power_w.abs();
     let flow_main = if !b.present {
         "AC Power".into()
+    } else if heat_tripped && b.on_ac {
+        "Paused · Heat Guard".into()
     } else if cons_on && b.on_ac && !b.charging && !b.discharging {
         "Bypass · 0.0 W".into()
+    } else if top_up_force && b.charging {
+        format!("Force · +{total_w:.1} W")
     } else {
         format!("{total_w:.1} W")
     };
     let flow_sub: &'static str = if !b.present {
         "No Battery"
+    } else if heat_tripped {
+        "Charging Paused (≥ 40°C)"
+    } else if top_up_force {
+        "Top Up · Force Charging"
     } else if cons_on && b.on_ac && !b.charging && !b.discharging {
-        "80% Conservation"
+        "80% Conservation Mode"
     } else if b.charging {
-        "Charging"
+        "Charging Battery"
     } else if b.discharging {
         "Discharging"
     } else {
-        "On AC"
+        "On AC Power"
     };
 
-    // Estimate 3-way system power split (CPU/SoC, Display/GPU, Other) like AlDente expanded view
     let gpu_w = s.gpu_power_w.unwrap_or((total_w * 0.14).max(0.0));
     let cpu_share = ((f32::from(s.cpu_pct.max(12)) / 100.0) * 0.65).clamp(0.25, 0.65);
     let cpu_w = (total_w - gpu_w).max(0.0) * cpu_share;
     let other_w = (total_w - gpu_w - cpu_w).max(0.0);
 
-    let flow_tint: Hsla = if cons_on && b.on_ac {
+    let flow_tint: Hsla = if heat_tripped {
+        Hsla { a: 0.18, ..rgb(RED_RGB).into() }
+    } else if top_up_force {
+        Hsla { a: 0.18, ..rgb(AMBER_RGB).into() }
+    } else if cons_on && b.on_ac {
         Hsla { a: 0.18, ..rgb(GREEN_RGB).into() }
     } else {
-        Hsla { a: 0.16, ..rgb(BLUE_RGB).into() }
+        Hsla { a: 0.15, ..rgb(BLUE_RGB).into() }
+    };
+    let flow_border: Hsla = if heat_tripped {
+        Hsla { a: 0.50, ..rgb(RED_RGB).into() }
+    } else if top_up_force {
+        Hsla { a: 0.50, ..rgb(AMBER_RGB).into() }
+    } else if cons_on && b.on_ac {
+        Hsla { a: 0.45, ..rgb(GREEN_RGB).into() }
+    } else {
+        sep
+    };
+
+    let health_label = if b.health_pct >= 80 {
+        ("Good", GREEN_RGB)
+    } else if b.health_pct >= 60 {
+        ("Fair", AMBER_RGB)
+    } else {
+        ("Check", RED_RGB)
+    };
+    let cap_frac = if b.full_charged_wh > 0.0 {
+        (b.remaining_wh / b.full_charged_wh).clamp(0.0, 1.0)
+    } else {
+        0.0
     };
 
     v_flex()
         .w_full()
         .flex_1()
-        .gap(px(8.0))
-        // Top AlDente-style Pill Bar: Limit: 80% | Bypass | Top Up
+        .gap(px(7.5))
+        // Action Pill Row: Limit | Bypass | Top Up (Force)
         .child(
             h_flex()
                 .w_full()
                 .gap(px(5.0))
                 .child(
-                    div()
+                    h_flex()
                         .h(px(30.0))
                         .px(px(9.0))
-                        .rounded(px(15.0))
+                        .gap(px(4.5))
+                        .rounded(px(9.0))
                         .bg(chip_bg)
                         .border_1()
                         .border_color(sep)
-                        .flex()
                         .items_center()
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(fg)
-                        .child(if cons_on { "Limit: 80%" } else { "Limit: 100%" }),
+                        .child(Icon::new(L::Gauge).size(px(12.0)).text_color(Hsla { a: 0.72, ..fg }))
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(fg)
+                                .child(if cons_on { "Limit: 80%" } else { "Limit: 100%" }),
+                        ),
                 )
                 .child(
                     h_flex()
@@ -1016,7 +1221,7 @@ fn render_easybattery_tab(
                         .h(px(30.0))
                         .px(px(8.0))
                         .gap(px(5.0))
-                        .rounded(px(15.0))
+                        .rounded(px(9.0))
                         .bg(cons_bg)
                         .border_1()
                         .border_color(cons_border)
@@ -1027,7 +1232,7 @@ fn render_easybattery_tab(
                             MouseButton::Left,
                             cx.listener(|me, _, _, cx| {
                                 cx.stop_propagation();
-                                me.toggle_conservation(cx);
+                                me.toggle_bypass(cx);
                             }),
                         )
                         .child(Icon::new(L::ShieldCheck).size(px(13.0)).text_color(cons_fg))
@@ -1044,8 +1249,8 @@ fn render_easybattery_tab(
                         .id("easybattery-topup-btn")
                         .h(px(30.0))
                         .px(px(9.0))
-                        .gap(px(4.0))
-                        .rounded(px(15.0))
+                        .gap(px(4.5))
+                        .rounded(px(9.0))
                         .bg(topup_bg)
                         .border_1()
                         .border_color(topup_border)
@@ -1065,17 +1270,17 @@ fn render_easybattery_tab(
                                 .text_size(px(10.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(topup_fg)
-                                .child(if rapid_on { "Rapid" } else { "Top Up" }),
+                                .child(if top_up_force { "Top Up ON" } else { "Top Up" }),
                         ),
                 ),
         )
-        // AlDente-style Battery Charge Slider Bar with 80% Limit Handle
+        // Lush Battery Charge Bar (79% · 16.49 V | 80% handle | Bypass Active pill)
         .child(
             div()
                 .relative()
                 .w_full()
-                .h(px(28.0))
-                .rounded(px(14.0))
+                .h(px(30.0))
+                .rounded(px(10.0))
                 .bg(track)
                 .border_1()
                 .border_color(sep)
@@ -1084,8 +1289,8 @@ fn render_easybattery_tab(
                     div()
                         .h_full()
                         .w(relative(pct_frac))
-                        .bg(Hsla { a: 0.36, ..bar_fill })
-                        .rounded(px(14.0)),
+                        .bg(Hsla { a: 0.42, ..bar_fill })
+                        .rounded(px(10.0)),
                 )
                 .when(cons_on, |d| {
                     d.child(
@@ -1094,7 +1299,7 @@ fn render_easybattery_tab(
                             .top(px(2.0))
                             .bottom(px(2.0))
                             .left(relative(0.80))
-                            .w(px(3.5))
+                            .w(px(3.0))
                             .rounded(px(2.0))
                             .bg(rgb(0xFFFFFF)),
                     )
@@ -1103,32 +1308,41 @@ fn render_easybattery_tab(
                     h_flex()
                         .absolute()
                         .inset_0()
-                        .px(px(11.0))
+                        .px(px(10.0))
                         .items_center()
                         .justify_between()
-                        .child(div().text_size(px(11.5)).font_weight(FontWeight::BOLD).text_color(fg).child(format!("{}%", b.pct)))
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(11.0))
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(Hsla { a: 0.80, ..fg })
-                                .child(if b.charging { "+" } else if b.discharging { "−" } else { "•" }),
+                                .text_color(fg)
+                                .child(if b.present && b.voltage_v > 0.0 {
+                                    format!("{}% · {:.2} V", b.pct, b.voltage_v)
+                                } else {
+                                    format!("{}%", b.pct)
+                                }),
                         )
                         .child(
                             div()
-                                .text_size(px(10.0))
-                                .text_color(Hsla { a: 0.72, ..fg })
-                                .child(if b.present && b.voltage_v > 0.0 { format!("{:.2} V", b.voltage_v) } else { String::new() }),
+                                .px(px(7.0))
+                                .py(px(1.5))
+                                .rounded_full()
+                                .bg(Hsla { a: 0.25, ..bar_fill })
+                                .border_1()
+                                .border_color(Hsla { a: 0.45, ..bar_fill })
+                                .text_size(px(9.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(fg)
+                                .child(bar_pill_text),
                         ),
                 ),
         )
-        // AlDente-style Power Flow Card (click Laptop tile to expand 3-way split like Screenshot 3!)
+        // Hero Power Flow Card (expandable 3-way split!)
         .child(
             h_flex()
                 .w_full()
-                .h(px(86.0))
+                .h(px(80.0))
                 .gap(px(5.0))
-                // Battery source pill
                 .child(
                     div()
                         .w(px(38.0))
@@ -1142,7 +1356,6 @@ fn render_easybattery_tab(
                         .justify_center()
                         .child(Icon::new(if b.charging { L::BatteryCharging } else { L::Battery }).size(px(17.0)).text_color(fg)),
                 )
-                // Main wattage flow block
                 .child(
                     v_flex()
                         .flex_1()
@@ -1150,14 +1363,19 @@ fn render_easybattery_tab(
                         .rounded(px(12.0))
                         .bg(flow_tint)
                         .border_1()
-                        .border_color(sep)
+                        .border_color(flow_border)
                         .items_center()
                         .justify_center()
-                        .gap(px(2.0))
-                        .child(div().text_size(px(14.5)).font_weight(FontWeight::BOLD).text_color(fg).child(flow_main))
-                        .child(div().text_size(px(9.5)).text_color(Hsla { a: 0.74, ..fg }).child(flow_sub)),
+                        .gap(px(2.5))
+                        .child(div().text_size(px(16.0)).font_weight(FontWeight::BOLD).text_color(fg).child(flow_main))
+                        .child(
+                            h_flex()
+                                .gap(px(4.0))
+                                .items_center()
+                                .child(Icon::new(L::Activity).size(px(11.0)).text_color(bar_fill))
+                                .child(div().text_size(px(9.5)).text_color(Hsla { a: 0.78, ..fg }).child(flow_sub)),
+                        ),
                 )
-                // Laptop node (click to expand/collapse 3-way breakdown!)
                 .child(
                     div()
                         .id("easybattery-flow-expand")
@@ -1201,11 +1419,10 @@ fn render_easybattery_tab(
                             )
                         }),
                 )
-                // Expanded 3-way power breakdown (CPU / GPU / Other)
                 .when(expanded, |d| {
                     d.child(
                         v_flex()
-                            .w(px(112.0))
+                            .w(px(110.0))
                             .h_full()
                             .gap(px(4.0))
                             .child(flow_branch(L::Cpu, format!("{cpu_w:.1} W"), CYAN_RGB, chip_bg, sep, fg))
@@ -1214,7 +1431,7 @@ fn render_easybattery_tab(
                     )
                 }),
         )
-        // Optional status note / driver info
+        // Optional subtle toast/feedback banner
         .when(status_note.is_some() || !c.supported, |d| {
             let msg = if let Some(n) = status_note {
                 n.to_string()
@@ -1224,27 +1441,159 @@ fn render_easybattery_tab(
                 "Lenovo Conservation driver not detected on this PC".into()
             };
             d.child(
-                div()
+                h_flex()
                     .w_full()
                     .px(px(8.0))
                     .py(px(3.5))
-                    .rounded(px(7.0))
-                    .bg(chip_bg)
-                    .text_size(px(10.0))
-                    .text_color(Hsla { a: 0.78, ..fg })
-                    .child(msg),
+                    .gap(px(6.0))
+                    .rounded(px(8.0))
+                    .bg(Hsla { a: 0.14, ..rgb(AMBER_RGB).into() })
+                    .border_1()
+                    .border_color(Hsla { a: 0.35, ..rgb(AMBER_RGB).into() })
+                    .items_center()
+                    .child(Icon::new(L::Activity).size(px(11.0)).text_color(rgb(AMBER_RGB)))
+                    .child(div().flex_1().overflow_hidden().text_size(px(9.5)).text_color(Hsla { a: 0.88, ..fg }).child(msg)),
             )
         })
-        // Battery Health & Specs + EasyAwake Toggle Row
+        // 3 Rich Metric Cards (Health ring + Good badge | Cycles | Capacity bar)
         .child(
             h_flex()
                 .w_full()
-                .gap(px(5.0))
-                .child(stat_chip("Health", if b.health_pct > 0 { format!("{}%", b.health_pct) } else { "--".into() }, chip_bg, sep, fg))
-                .child(stat_chip("Cycles", b.cycle_count.map_or_else(|| "--".into(), |n| n.to_string()), chip_bg, sep, fg))
-                .child(stat_chip("Capacity", if b.full_charged_wh > 0.0 { format!("{:.0}/{:.0}Wh", b.remaining_wh, b.full_charged_wh) } else { "--".into() }, chip_bg, sep, fg)),
+                .h(px(64.0))
+                .gap(px(6.0))
+                // Health Card with mini ring
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .h_full()
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .rounded(px(10.0))
+                        .bg(chip_bg)
+                        .border_1()
+                        .border_color(sep)
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            v_flex()
+                                .gap(px(2.0))
+                                .child(div().text_size(px(9.0)).text_color(Hsla { a: 0.65, ..fg }).child("Health"))
+                                .child(div().text_size(px(13.0)).font_weight(FontWeight::BOLD).text_color(fg).child(if b.health_pct > 0 { format!("{}%", b.health_pct) } else { "--".into() }))
+                                .child(
+                                    div()
+                                        .px(px(5.0))
+                                        .py(px(0.5))
+                                        .rounded_full()
+                                        .bg(Hsla { a: 0.22, ..rgb(health_label.1).into() })
+                                        .text_size(px(8.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(health_label.1))
+                                        .child(health_label.0),
+                                ),
+                        )
+                        .child(ring_gauge(
+                            34.0,
+                            3.2,
+                            vec![(f32::from(b.health_pct) / 100.0, health_label.1)],
+                            track,
+                            format!("{}%", b.health_pct),
+                            None,
+                            fg,
+                            8.5,
+                            0.0,
+                        )),
+                )
+                // Cycles Card
+                .child(
+                    v_flex()
+                        .w(px(94.0))
+                        .h_full()
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .rounded(px(10.0))
+                        .bg(chip_bg)
+                        .border_1()
+                        .border_color(sep)
+                        .justify_between()
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .child(div().text_size(px(9.0)).text_color(Hsla { a: 0.65, ..fg }).child("Cycles"))
+                                .child(Icon::new(L::Activity).size(px(11.0)).text_color(Hsla { a: 0.55, ..fg })),
+                        )
+                        .child(div().text_size(px(13.0)).font_weight(FontWeight::BOLD).text_color(fg).child(b.cycle_count.map_or_else(|| "--".into(), |n| n.to_string())))
+                        .child(div().text_size(px(8.5)).text_color(Hsla { a: 0.60, ..fg }).child("Total cycles")),
+                )
+                // Capacity Card with mini progress bar
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .h_full()
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .rounded(px(10.0))
+                        .bg(chip_bg)
+                        .border_1()
+                        .border_color(sep)
+                        .justify_between()
+                        .child(div().text_size(px(9.0)).text_color(Hsla { a: 0.65, ..fg }).child("Capacity"))
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(fg)
+                                .child(if b.full_charged_wh > 0.0 { format!("{:.0} / {:.0} Wh", b.remaining_wh, b.full_charged_wh) } else { "--".into() }),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(5.0))
+                                .rounded_full()
+                                .bg(track)
+                                .overflow_hidden()
+                                .child(div().h_full().w(relative(cap_frac)).bg(rgb(GREEN_RGB)).rounded_full()),
+                        ),
+                ),
         )
-        // EasyAwake Quick Toggle Row
+        // Battery Temperature + 40°C Heat Protection Toggle Row
+        .child(
+            h_flex()
+                .id("easybattery-heat-toggle")
+                .w_full()
+                .h(px(32.0))
+                .px(px(10.0))
+                .rounded(px(10.0))
+                .bg(heat_bg)
+                .border_1()
+                .border_color(heat_border)
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.toggle_heat_protection(cx);
+                    }),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(6.0))
+                        .items_center()
+                        .child(Icon::new(L::Thermometer).size(px(13.5)).text_color(heat_fg))
+                        .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(heat_fg).child("Heat Protection")),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(7.0))
+                        .items_center()
+                        .child(div().text_size(px(10.0)).font_weight(FontWeight::MEDIUM).text_color(Hsla { a: 0.88, ..heat_fg }).child(heat_state_str))
+                        .child(toggle_pill(heat_protection, heat_col_rgb, track)),
+                ),
+        )
+        // EasyAwake Toggle Row (with real toggle pill switch!)
         .child(
             h_flex()
                 .id("easybattery-awake-toggle")
@@ -1267,38 +1616,81 @@ fn render_easybattery_tab(
                 )
                 .child(
                     h_flex()
-                        .gap(px(7.0))
+                        .gap(px(6.0))
                         .items_center()
-                        .child(Icon::new(L::Coffee).size(px(14.0)).text_color(awake_fg))
-                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(awake_fg).child("EasyAwake")),
+                        .child(Icon::new(L::Coffee).size(px(13.5)).text_color(awake_fg))
+                        .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(awake_fg).child("EasyAwake")),
                 )
                 .child(
-                    div()
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(Hsla { a: 0.85, ..awake_fg })
-                        .child(if awake_on { "Keep Screen Awake: ON" } else { "OFF" }),
+                    h_flex()
+                        .gap(px(7.0))
+                        .items_center()
+                        .child(
+                            div()
+                                .text_size(px(10.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Hsla { a: 0.86, ..awake_fg })
+                                .child(if awake_on { "Keep Screen Awake: ON" } else { "OFF" }),
+                        )
+                        .child(toggle_pill(awake_on, AMBER_RGB, track)),
                 ),
         )
-        // Using Significant Energy card (AlDente style)
+        // Using Significant Energy card with mini CPU load bars (like Screenshot 2!)
         .child(
             v_flex()
                 .w_full()
                 .flex_1()
                 .p(px(9.0))
-                .gap(px(3.5))
-                .rounded(px(12.0))
+                .gap(px(4.5))
+                .rounded(px(11.0))
                 .bg(chip_bg)
                 .border_1()
                 .border_color(sep)
-                .child(div().text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.70, ..fg }).child("Using Significant Energy"))
+                .child(
+                    h_flex()
+                        .gap(px(5.0))
+                        .items_center()
+                        .child(Icon::new(L::Zap).size(px(11.5)).text_color(Hsla { a: 0.70, ..fg }))
+                        .child(div().text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.72, ..fg }).child("Using Significant Energy")),
+                )
                 .children(s.top_cpu_procs.iter().take(4).map(|p| {
+                    let bar_w = (p.cpu_pct / 25.0).clamp(0.06, 1.0);
                     h_flex()
                         .w_full()
+                        .gap(px(8.0))
                         .items_center()
-                        .justify_between()
-                        .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child(p.name.clone()))
-                        .child(div().text_size(px(10.5)).text_color(Hsla { a: 0.72, ..fg }).child(format!("{:.1}% CPU", p.cpu_pct)))
+                        .child(
+                            div()
+                                .w(px(14.0))
+                                .h(px(14.0))
+                                .rounded(px(4.0))
+                                .bg(track)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .child(Icon::new(L::AppWindow).size(px(9.5)).text_color(rgb(CYAN_RGB))),
+                        )
+                        .child(div().flex_1().overflow_hidden().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).text_color(fg).child(p.name.clone()))
+                        .child(
+                            div()
+                                .w(px(54.0))
+                                .h(px(4.5))
+                                .rounded_full()
+                                .bg(track)
+                                .overflow_hidden()
+                                .flex_shrink_0()
+                                .child(div().h_full().w(relative(bar_w)).bg(rgb(GREEN_RGB)).rounded_full()),
+                        )
+                        .child(
+                            div()
+                                .w(px(54.0))
+                                .text_size(px(10.0))
+                                .text_color(Hsla { a: 0.74, ..fg })
+                                .flex()
+                                .justify_end()
+                                .child(format!("{:.1}% CPU", p.cpu_pct)),
+                        )
                 })),
         )
         .into_any_element()
@@ -1319,20 +1711,6 @@ fn flow_branch(icon: L, text: String, col_rgb: u32, bg: Hsla, border: Hsla, fg: 
         .child(div().text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(text))
 }
 
-fn stat_chip(label: &'static str, value: String, bg: Hsla, border: Hsla, fg: Hsla) -> impl IntoElement {
-    v_flex()
-        .flex_1()
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded(px(9.0))
-        .bg(bg)
-        .border_1()
-        .border_color(border)
-        .gap(px(1.0))
-        .child(div().text_size(px(9.0)).text_color(Hsla { a: 0.65, ..fg }).child(label))
-        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(value))
-}
-
 fn tab_btn(
     id: &'static str,
     icon: L,
@@ -1343,7 +1721,12 @@ fn tab_btn(
     on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let active_bg: Hsla = if active {
-        Hsla { a: 0.22, ..rgb(CYAN_RGB).into() }
+        Hsla { a: 0.20, ..rgb(CYAN_RGB).into() }
+    } else {
+        rgba(0x00000000).into()
+    };
+    let active_border: Hsla = if active {
+        Hsla { a: 0.45, ..rgb(CYAN_RGB).into() }
     } else {
         rgba(0x00000000).into()
     };
@@ -1351,10 +1734,12 @@ fn tab_btn(
     h_flex()
         .id(id)
         .flex_1()
-        .h(px(26.0))
-        .gap(px(4.0))
+        .h(px(27.0))
+        .gap(px(4.5))
         .rounded(px(7.0))
         .bg(active_bg)
+        .border_1()
+        .border_color(active_border)
         .items_center()
         .justify_center()
         .cursor_pointer()
@@ -1395,19 +1780,18 @@ impl Render for SysMonView {
             Tab::EasyBattery => "EasyBattery",
             _ => "EasyStats Menus",
         };
-        let badge_rgb = if s.conservation.conservation_on {
-            GREEN_RGB
+        let (badge_rgb, badge_label) = if self.heat_tripped {
+            (RED_RGB, "Heat Guard 40°C")
+        } else if self.top_up_force {
+            (AMBER_RGB, "Top Up Force")
+        } else if s.conservation.conservation_on {
+            (GREEN_RGB, "Bypass 80%")
         } else {
-            sysmon::usage_color_rgb(peak)
+            (sysmon::usage_color_rgb(peak), sysmon::usage_level_label(peak))
         };
         let mut badge_bg: Hsla = rgb(badge_rgb).into();
         badge_bg.a = 0.20;
         let badge_fg: Hsla = rgb(badge_rgb).into();
-        let badge_label = if s.conservation.conservation_on {
-            "Bypass 80%"
-        } else {
-            sysmon::usage_level_label(peak)
-        };
 
         let body = match self.tab {
             Tab::Cpu => render_cpu_tab(s, &self.cpu_history, fg, track, sep),
@@ -1417,6 +1801,9 @@ impl Render for SysMonView {
                 s,
                 self.battery_flow_expanded,
                 self.awake_on,
+                self.heat_protection,
+                self.heat_tripped,
+                self.top_up_force,
                 self.status_note.as_deref(),
                 fg,
                 chip_bg,
@@ -1433,11 +1820,11 @@ impl Render for SysMonView {
             .child(
                 v_flex()
                     .size_full()
-                    .p(px(11.0))
-                    .gap(px(7.0))
+                    .p(px(12.0))
+                    .gap(px(8.0))
                     .opacity(open_t)
                     .mt(px(slide_y))
-                    // Header (click Bypass badge to jump directly to EasyBattery)
+                    // Header (click status pill to jump directly to EasyBattery)
                     .child(
                         h_flex()
                             .w_full()
@@ -1449,19 +1836,20 @@ impl Render for SysMonView {
                                     .gap(px(7.0))
                                     .items_center()
                                     .child(div().w(px(7.5)).h(px(7.5)).rounded_full().bg(badge_fg))
-                                    .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(header_title)),
+                                    .child(div().text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(header_title)),
                             )
                             .child(
-                                div()
+                                h_flex()
                                     .id("easystats-header-badge")
                                     .px(px(8.0))
-                                    .py(px(2.0))
+                                    .py(px(2.5))
+                                    .gap(px(4.0))
                                     .rounded_full()
                                     .bg(badge_bg)
+                                    .border_1()
+                                    .border_color(Hsla { a: 0.40, ..badge_fg })
+                                    .items_center()
                                     .cursor_pointer()
-                                    .text_size(px(10.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(badge_fg)
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|me, _, _, cx| {
@@ -1470,10 +1858,17 @@ impl Render for SysMonView {
                                             cx.notify();
                                         }),
                                     )
-                                    .child(badge_label),
+                                    .child(Icon::new(L::Activity).size(px(10.5)).text_color(badge_fg))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(badge_fg)
+                                            .child(badge_label),
+                                    ),
                             ),
                     )
-                    // Pinned Top Segmented Tab Bar (always visible, never clipped!)
+                    // Pinned Top Segmented Tab Bar
                     .child(
                         h_flex()
                             .w_full()
@@ -1500,7 +1895,7 @@ impl Render for SysMonView {
                             .child(tab_btn(
                                 "easystats-tab-mem",
                                 L::Layers,
-                                "Mem",
+                                "Memory",
                                 self.tab == Tab::Memory,
                                 fg,
                                 hover_bg,
@@ -1513,7 +1908,7 @@ impl Render for SysMonView {
                             .child(tab_btn(
                                 "easystats-tab-sensors",
                                 L::Thermometer,
-                                "Sens",
+                                "Sensors",
                                 self.tab == Tab::Sensors,
                                 fg,
                                 hover_bg,
