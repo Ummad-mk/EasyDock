@@ -1,5 +1,5 @@
 ﻿//! EasyStats Menus & EasyBattery â€” macOS iStat Menus + AlDente-inspired performance,
-//! sensor, memory, Lenovo Conservation/Bypass Charging, 40Â°C Heat Protection, Top Up
+//! sensor, memory, Lenovo Conservation/Bypass Charging, 40°C Heat Protection, Top Up
 //! force charging, and EasyAwake dialog anchored below the Top-Center Pill.
 //!
 //! - Uses `PopupGlass::start_dock_panel` + full-window `dock_panel_fill` so its edges, corners,
@@ -141,8 +141,8 @@ fn push_history(hist: &mut VecDeque<(u8, u8)>, user: u8, sys: u8) {
     hist.push_back((user, sys));
 }
 
-/// Evaluates 40Â°C Heat Protection: pauses charging (enables Lenovo Bypass/Conservation)
-/// when battery temp >= 40Â°C unless Top Up force-charging is turned ON.
+/// Evaluates 40°C Heat Protection: pauses charging (enables Lenovo Bypass/Conservation)
+/// when battery temp >= 40°C unless Top Up force-charging is turned ON.
 fn enforce_heat_protection(st: &mut SysMonHost, snap: &mut Snapshot) -> Option<String> {
     let Some(temp_c) = snap.battery.temp_c else {
         return None;
@@ -161,7 +161,7 @@ fn enforce_heat_protection(st: &mut SysMonHost, snap: &mut Snapshot) -> Option<S
         if snap.conservation.supported && !snap.conservation.conservation_on {
             if let Ok(next) = sysmon::set_conservation(true) {
                 snap.conservation = next;
-                return Some(format!("Heat Protection ({temp_c:.0}Â°C â‰¥ 40Â°C): charging paused via Bypass"));
+                return Some(format!("Heat Protection ({temp_c:.0}°C â‰¥ 40°C): charging paused via Bypass"));
             }
         }
     } else if temp_c <= HEAT_RESUME_C {
@@ -456,7 +456,7 @@ impl SysMonView {
         host_mut(cx).top_up_force = next_force;
 
         if next_force {
-            // Top Up ON: disable Bypass and force charging (even overriding 40Â°C Heat Protection!)
+            // Top Up ON: disable Bypass and force charging (even overriding 40°C Heat Protection!)
             self.heat_tripped = false;
             host_mut(cx).heat_tripped = false;
             if self.snap.conservation.conservation_on {
@@ -496,7 +496,7 @@ impl SysMonView {
             };
             self.snap = snap_copy;
             self.heat_tripped = host_mut(cx).heat_tripped;
-            self.status_note = note.or_else(|| Some("Heat Protection ON â€” pauses charging at â‰¥ 40Â°C".into()));
+            self.status_note = note.or_else(|| Some("Heat Protection ON â€” pauses charging at â‰¥ 40°C".into()));
         } else {
             self.heat_tripped = false;
             host_mut(cx).heat_tripped = false;
@@ -738,9 +738,9 @@ fn compact_core_rings(cores: &[u8]) -> Vec<u8> {
 
 fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
     let cpu_right = match (s.cpu_ghz, s.cpu_temp_c) {
-        (Some(g), Some(t)) => format!("{g:.2} GHz, {:.0}Â°", t),
+        (Some(g), Some(t)) => format!("{g:.2} GHz, {:.0}°", t),
         (Some(g), None) => format!("{g:.2} GHz"),
-        (None, Some(t)) => format!("{:.0}Â°", t),
+        (None, Some(t)) => format!("{:.0}°", t),
         (None, None) => format!("{}%", s.cpu_pct),
     };
 
@@ -755,7 +755,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fg: Hsla, track: Hsla
     };
 
     let gpu_util = s.gpu_util_pct.unwrap_or(s.gpu_pct);
-    let gpu_tmp_str = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format!("{:.0}Â°", t));
+    let gpu_tmp_str = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format!("{:.0}°", t));
     let gpu_tmp_frac = s.gpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let (fourth_val, fourth_lbl, fourth_frac) = if let Some(ghz) = s.gpu_ghz {
         (format!("{ghz:.2}"), "GHZ", (ghz / 2.5).clamp(0.0, 1.0))
@@ -948,11 +948,11 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
 }
 
 fn render_sensors_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
-    let cpu_t = s.cpu_temp_c.map_or_else(|| "--".into(), |t| format!("{:.0}Â°", t));
+    let cpu_t = s.cpu_temp_c.map_or_else(|| "--".into(), |t| format!("{:.0}°", t));
     let cpu_f = s.cpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let cpu_sub = s.cpu_ghz.map_or_else(|| "CPU".into(), |g| format!("{g:.2}GHz"));
 
-    let gpu_t = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format!("{:.0}Â°", t));
+    let gpu_t = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format!("{:.0}°", t));
     let gpu_f = s.gpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let gpu_sub = s.gpu_ghz.map_or_else(|| format!("{}% MEM", s.gpu_pct), |g| format!("{g:.2}GHz"));
 
@@ -992,7 +992,7 @@ fn render_sensors_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElem
                             h_flex()
                                 .gap(px(6.0))
                                 .items_center()
-                                .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child(format!("{:.0}Â°", sensor.temp_c)))
+                                .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child(format!("{:.0}°", sensor.temp_c)))
                                 .child(mini_ring(14.0, 2.2, frac, col, track)),
                         )
                 })),
@@ -1098,7 +1098,7 @@ impl Render for SysMonView {
             _ => "EasyStats Menus",
         };
         let (badge_rgb, badge_label) = if self.heat_tripped {
-            (RED_RGB, "Heat Guard 40Â°C")
+            (RED_RGB, "Heat Guard 40°C")
         } else if self.top_up_force {
             (AMBER_RGB, "Top Up Force")
         } else if s.conservation.conservation_on {

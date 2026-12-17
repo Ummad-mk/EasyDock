@@ -1,6 +1,6 @@
-//! AlDente-inspired EasyBattery view with Lenovo Conservation (Bypass Charging),
-//! Top Up Force Charging, 40°C Heat Protection, curved Sankey Power Flow breakdown,
-//! inline Health/Cycles/Capacity/EasyAwake drawer, and Using Significant Energy card.
+//! Clean AlDente-inspired EasyBattery view with Lenovo Conservation (Bypass Charging),
+//! Top Up Force Charging, 40°C Heat Protection, true separated curved Sankey Power Flow
+//! ribbons, expandable Grid details drawer, and Using Significant Energy card.
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::dock::sysmon::{ConservationState, Snapshot};
 
-use super::sysmon_panel::{AMBER_RGB, BLUE_RGB, CYAN_RGB, GREEN_RGB, HEAT_LIMIT_C, RED_RGB, SysMonView, ring_gauge, toggle_pill};
+use super::sysmon_panel::{AMBER_RGB, CYAN_RGB, GREEN_RGB, HEAT_LIMIT_C, RED_RGB, SysMonView, ring_gauge, toggle_pill};
 
 pub struct BatteryViewState<'a> {
     pub snap: &'a Snapshot,
@@ -21,17 +21,11 @@ pub struct BatteryViewState<'a> {
     pub status_note: Option<&'a str>,
 }
 
-/// Smooth curved Sankey power-flow ribbons matching the expanded AlDente view (Screenshot 3).
+/// Three genuinely separated curved glass Sankey ribbons fanning from the Laptop node into
+/// CPU (top), Display/GPU (thin middle), and Other (bottom), matching Screenshot 3.
 fn sankey_ribbons(cpu_w: f32, gpu_w: f32, other_w: f32, fg: Hsla, dark: bool) -> impl IntoElement {
-    let total = (cpu_w + gpu_w + other_w).max(0.1);
-    let f_top = (cpu_w / total).clamp(0.18, 0.65);
-    let f_mid = (gpu_w / total).clamp(0.10, 0.35);
-    let f_bot = (1.0 - f_top - f_mid).max(0.16);
-    let sum = f_top + f_mid + f_bot;
-    let (w0, w1, _w2) = (f_top / sum, f_mid / sum, f_bot / sum);
-
-    let ribbon_col: Hsla = if dark { rgba(0x60A5FA44).into() } else { rgba(0x3B82F638).into() };
-    let border_col: Hsla = if dark { rgba(0xFFFFFF2A).into() } else { rgba(0x0000001E).into() };
+    let ribbon_fill: Hsla = if dark { rgba(0x7CB3FF42).into() } else { rgba(0x3B82F632).into() };
+    let rim_col: Hsla = if dark { rgba(0xFFFFFF44).into() } else { rgba(0x00000024).into() };
 
     div()
         .relative()
@@ -45,36 +39,22 @@ fn sankey_ribbons(cpu_w: f32, gpu_w: f32, other_w: f32, fg: Hsla, dark: bool) ->
                     let y0 = f32::from(bounds.origin.y);
                     let w = f32::from(bounds.size.width).max(1.0);
                     let h = f32::from(bounds.size.height).max(1.0);
-                    let gap = 6.0_f32;
-                    let avail_h = (h - gap * 2.0).max(12.0);
 
-                    // Left source segments stacked contiguously inside [y0 + 4 .. y0 + h - 4]
-                    let src_h = (h - 8.0).max(12.0);
-                    let s0_top = y0 + 4.0;
-                    let s0_bot = s0_top + src_h * w0;
-                    let s1_top = s0_bot;
-                    let s1_bot = s1_top + src_h * w1;
-                    let s2_top = s1_bot;
-                    let s2_bot = y0 + h - 4.0;
-
-                    // Right target segments spaced to align with the 3 right-side icon tiles
-                    let d0_top = y0;
-                    let d0_bot = d0_top + avail_h * w0;
-                    let d1_top = d0_bot + gap;
-                    let d1_bot = d1_top + avail_h * w1;
-                    let d2_top = d1_bot + gap;
-                    let d2_bot = y0 + h;
-
+                    // Distinct curved bands with clean dark whitespace between them:
+                    // (left_top_frac, left_bot_frac, right_top_frac, right_bot_frac)
                     let bands = [
-                        (s0_top, s0_bot, d0_top, d0_bot),
-                        (s1_top, s1_bot, d1_top, d1_bot),
-                        (s2_top, s2_bot, d2_top, d2_bot),
+                        (0.10_f32, 0.48_f32, 0.00_f32, 0.38_f32), // Top: CPU/SoC curving UP
+                        (0.51_f32, 0.58_f32, 0.46_f32, 0.54_f32), // Mid: Display/GPU thin stream
+                        (0.61_f32, 0.90_f32, 0.62_f32, 1.00_f32), // Bot: Other curving DOWN
                     ];
 
-                    let steps = 20usize;
+                    let steps = 24usize;
                     let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
 
-                    for (ly0, ly1, ry0, ry1) in bands {
+                    for (lt, lb, rt, rb) in bands {
+                        let (ly0, ly1) = (y0 + h * lt, y0 + h * lb);
+                        let (ry0, ry1) = (y0 + h * rt, y0 + h * rb);
+
                         let mut pb = PathBuilder::fill();
                         for i in 0..=steps {
                             let t = i as f32 / steps as f32;
@@ -94,10 +74,10 @@ fn sankey_ribbons(cpu_w: f32, gpu_w: f32, other_w: f32, fg: Hsla, dark: bool) ->
                         }
                         pb.close();
                         if let Ok(path) = pb.build() {
-                            window.paint_path(path, ribbon_col);
+                            window.paint_path(path, ribbon_fill);
                         }
 
-                        // Crisp top & bottom edge highlight
+                        // Subtle glass edge highlights on top and bottom curve
                         let mut top_edge = PathBuilder::stroke(px(1.0));
                         let mut bot_edge = PathBuilder::stroke(px(1.0));
                         for i in 0..=steps {
@@ -114,10 +94,10 @@ fn sankey_ribbons(cpu_w: f32, gpu_w: f32, other_w: f32, fg: Hsla, dark: bool) ->
                             }
                         }
                         if let Ok(p) = top_edge.build() {
-                            window.paint_path(p, border_col);
+                            window.paint_path(p, rim_col);
                         }
                         if let Ok(p) = bot_edge.build() {
-                            window.paint_path(p, border_col);
+                            window.paint_path(p, rim_col);
                         }
                     }
                 },
@@ -129,10 +109,10 @@ fn sankey_ribbons(cpu_w: f32, gpu_w: f32, other_w: f32, fg: Hsla, dark: bool) ->
                 .absolute()
                 .inset_0()
                 .justify_between()
-                .py(px(6.0))
+                .py(px(14.0))
                 .items_center()
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::BOLD).text_color(fg).child(format!("{cpu_w:.1} W")))
-                .child(div().text_size(px(10.0)).font_weight(FontWeight::BOLD).text_color(fg).child(format!("{gpu_w:.2} W")))
+                .child(div().text_size(px(9.5)).font_weight(FontWeight::BOLD).text_color(fg).child(format!("{gpu_w:.2} W")))
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::BOLD).text_color(fg).child(format!("{other_w:.1} W"))),
         )
 }
@@ -151,36 +131,25 @@ pub fn render(
     let c: ConservationState = s.conservation;
     let cons_on = c.conservation_on;
 
-    let glass_pill_bg: Hsla = if dark { rgba(0xFFFFFF18).into() } else { rgba(0x00000010).into() };
-    let glass_rim: Hsla = if dark { rgba(0xFFFFFF2E).into() } else { rgba(0x0000001F).into() };
+    // Calm frosted AlDente glass surface tokens
+    let glass_bg: Hsla = if dark { rgba(0xFFFFFF16).into() } else { rgba(0x0000000E).into() };
+    let glass_rim: Hsla = if dark { rgba(0xFFFFFF32).into() } else { rgba(0x0000001E).into() };
+    let flow_glass_bg: Hsla = if dark { rgba(0x8BB9F826).into() } else { rgba(0x3B82F620).into() };
 
-    let bypass_bg: Hsla = if cons_on { Hsla { a: 0.24, ..rgb(GREEN_RGB).into() } } else { glass_pill_bg };
-    let bypass_rim: Hsla = if cons_on { Hsla { a: 0.65, ..rgb(GREEN_RGB).into() } } else { glass_rim };
+    let bypass_bg: Hsla = if cons_on { Hsla { a: 0.22, ..rgb(GREEN_RGB).into() } } else { glass_bg };
+    let bypass_rim: Hsla = if cons_on { Hsla { a: 0.60, ..rgb(GREEN_RGB).into() } } else { glass_rim };
     let bypass_fg: Hsla = if cons_on { rgb(GREEN_RGB).into() } else { fg };
 
-    let topup_bg: Hsla = if st.top_up_force { Hsla { a: 0.26, ..rgb(AMBER_RGB).into() } } else { glass_pill_bg };
-    let topup_rim: Hsla = if st.top_up_force { Hsla { a: 0.72, ..rgb(AMBER_RGB).into() } } else { glass_rim };
+    let topup_bg: Hsla = if st.top_up_force { Hsla { a: 0.24, ..rgb(AMBER_RGB).into() } } else { glass_bg };
+    let topup_rim: Hsla = if st.top_up_force { Hsla { a: 0.65, ..rgb(AMBER_RGB).into() } } else { glass_rim };
     let topup_fg: Hsla = if st.top_up_force { rgb(AMBER_RGB).into() } else { fg };
 
     let pct_frac = (f32::from(b.pct.min(100)) / 100.0).clamp(0.0, 1.0);
-    let bar_rgb = if st.heat_tripped {
-        RED_RGB
-    } else if st.top_up_force {
-        AMBER_RGB
-    } else if cons_on && b.on_ac {
-        GREEN_RGB
-    } else if b.pct <= 20 {
-        RED_RGB
-    } else {
-        CYAN_RGB
-    };
-    let bar_fill: Hsla = rgb(bar_rgb).into();
+    let slider_fill: Hsla = if dark { rgba(0xFFFFFF2E).into() } else { rgba(0x00000022).into() };
 
     let total_w = b.power_w.abs();
     let flow_main = if !b.present {
         "AC Power".into()
-    } else if st.heat_tripped && b.on_ac {
-        "Paused · ≥40°C".into()
     } else if cons_on && b.on_ac && !b.charging && !b.discharging {
         "0.0 W".into()
     } else {
@@ -189,7 +158,7 @@ pub fn render(
     let flow_sub: &'static str = if !b.present {
         "No Battery"
     } else if st.heat_tripped {
-        "Heat Guard Active"
+        "Heat Guard ≥40°C"
     } else if st.top_up_force {
         "Force Charging"
     } else if cons_on && b.on_ac && !b.charging && !b.discharging {
@@ -207,16 +176,6 @@ pub fn render(
     let cpu_w = (total_w - gpu_w).max(0.0) * cpu_share;
     let other_w = (total_w - gpu_w - cpu_w).max(0.0);
 
-    let flow_bg: Hsla = if st.heat_tripped {
-        Hsla { a: 0.20, ..rgb(RED_RGB).into() }
-    } else if st.top_up_force {
-        Hsla { a: 0.20, ..rgb(AMBER_RGB).into() }
-    } else if cons_on && b.on_ac {
-        Hsla { a: 0.18, ..rgb(GREEN_RGB).into() }
-    } else {
-        Hsla { a: 0.18, ..rgb(BLUE_RGB).into() }
-    };
-
     let bat_temp_str = b.temp_c.map_or_else(|| "--°C".into(), |t| format!("{t:.0}°C"));
     let bat_temp_hot = b.temp_c.is_some_and(|t| t >= HEAT_LIMIT_C);
     let heat_col_rgb = if st.heat_tripped {
@@ -228,15 +187,13 @@ pub fn render(
     } else {
         0x94A3B8
     };
-    let heat_fg: Hsla = if st.heat_tripped || st.heat_protection { rgb(heat_col_rgb).into() } else { fg };
-
     let health_col = if b.health_pct >= 80 { GREEN_RGB } else if b.health_pct >= 60 { AMBER_RGB } else { RED_RGB };
 
     v_flex()
         .w_full()
         .flex_1()
-        .gap(px(10.0))
-        // 1. Top AlDente Capsule Row: [Limit: 80%]  [Bypass (-)] [Top Up (+)] [Grid]
+        .gap(px(12.0))
+        // 1. Top AlDente Capsule Bar: [Limit: 80%]  [Bypass] [Top Up (+)] [Grid]
         .child(
             h_flex()
                 .w_full()
@@ -245,9 +202,9 @@ pub fn render(
                 .child(
                     div()
                         .h(px(34.0))
-                        .px(px(11.0))
+                        .px(px(12.0))
                         .rounded_full()
-                        .bg(glass_pill_bg)
+                        .bg(glass_bg)
                         .border_1()
                         .border_color(glass_rim)
                         .flex()
@@ -277,13 +234,7 @@ pub fn render(
                                 me.toggle_bypass(cx);
                             }),
                         )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(bypass_fg)
-                                .child(if cons_on { "Bypass" } else { "Bypass" }),
-                        )
+                        .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(bypass_fg).child("Bypass"))
                         .child(
                             div()
                                 .w(px(17.0))
@@ -294,7 +245,10 @@ pub fn render(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(Icon::new(L::ShieldCheck).size(px(10.5)).text_color(bypass_fg)),
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(bypass_fg)
+                                .child("−"),
                         ),
                 )
                 .child(
@@ -339,7 +293,7 @@ pub fn render(
                         .w(px(34.0))
                         .h(px(34.0))
                         .rounded_full()
-                        .bg(if st.details_open { Hsla { a: 0.24, ..rgb(CYAN_RGB).into() } } else { glass_pill_bg })
+                        .bg(if st.details_open { Hsla { a: 0.24, ..rgb(CYAN_RGB).into() } } else { glass_bg })
                         .border_1()
                         .border_color(if st.details_open { Hsla { a: 0.65, ..rgb(CYAN_RGB).into() } } else { glass_rim })
                         .flex()
@@ -357,7 +311,7 @@ pub fn render(
                         .child(Icon::new(L::LayoutGrid).size(px(14.5)).text_color(if st.details_open { rgb(CYAN_RGB).into() } else { fg })),
                 ),
         )
-        // 2. AlDente Charge Slider Bar with iconic tall white vertical 80% handle
+        // 2. Clean AlDente Charge Slider Bar with tall white 80% handle
         .child(
             div()
                 .relative()
@@ -374,13 +328,7 @@ pub fn render(
                         .border_1()
                         .border_color(glass_rim)
                         .overflow_hidden()
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(pct_frac))
-                                .bg(Hsla { a: 0.36, ..bar_fill })
-                                .rounded_full(),
-                        )
+                        .child(div().h_full().w(relative(pct_frac)).bg(slider_fill).rounded_full())
                         .child(
                             h_flex()
                                 .absolute()
@@ -398,9 +346,9 @@ pub fn render(
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.0))
+                                        .text_size(px(10.5))
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(Hsla { a: 0.72, ..fg })
+                                        .text_color(if bat_temp_hot { rgb(AMBER_RGB).into() } else { Hsla { a: 0.72, ..fg } })
                                         .child(bat_temp_str.clone()),
                                 ),
                         ),
@@ -418,19 +366,19 @@ pub fn render(
                     )
                 }),
         )
-        // 3. Hero AlDente Power Flow Diagram (Collapsed Screenshot 2 / Expanded Curved Sankey Screenshot 3!)
+        // 3. Hero AlDente Power Flow Card (Collapsed / Expanded Curved Sankey!)
         .child(
             h_flex()
                 .w_full()
-                .h(px(132.0))
-                .gap(px(6.0))
-                // Left Battery capsule
+                .h(px(142.0))
+                .gap(px(7.0))
+                // Battery source capsule
                 .child(
                     div()
-                        .w(px(if st.expanded { 34.0 } else { 46.0 }))
+                        .w(px(if st.expanded { 36.0 } else { 48.0 }))
                         .h_full()
                         .rounded(px(16.0))
-                        .bg(glass_pill_bg)
+                        .bg(glass_bg)
                         .border_1()
                         .border_color(glass_rim)
                         .flex()
@@ -442,27 +390,27 @@ pub fn render(
                 .child(
                     v_flex()
                         .when(!st.expanded, |d| d.flex_1())
-                        .when(st.expanded, |d| d.w(px(88.0)))
+                        .when(st.expanded, |d| d.w(px(86.0)))
                         .h_full()
                         .rounded(px(12.0))
-                        .bg(flow_bg)
+                        .bg(flow_glass_bg)
                         .border_1()
                         .border_color(glass_rim)
                         .items_center()
                         .justify_center()
                         .gap(px(2.0))
                         .child(div().text_size(px(if st.expanded { 14.0 } else { 17.0 })).font_weight(FontWeight::BOLD).text_color(fg).child(flow_main))
-                        .child(div().text_size(px(9.5)).text_color(Hsla { a: 0.75, ..fg }).child(flow_sub)),
+                        .child(div().text_size(px(9.5)).text_color(Hsla { a: 0.72, ..fg }).child(flow_sub)),
                 )
-                // Laptop node (click to expand/collapse Sankey!)
+                // Laptop node (click to expand/collapse curved Sankey!)
                 .child(
                     div()
                         .id("easybattery-flow-expand")
                         .relative()
-                        .w(px(if st.expanded { 34.0 } else { 46.0 }))
+                        .w(px(if st.expanded { 34.0 } else { 48.0 }))
                         .h_full()
                         .rounded(px(16.0))
-                        .bg(glass_pill_bg)
+                        .bg(glass_bg)
                         .border_1()
                         .border_color(if st.expanded { Hsla { a: 0.65, ..rgb(CYAN_RGB).into() } } else { glass_rim })
                         .flex()
@@ -498,19 +446,19 @@ pub fn render(
                             )
                         }),
                 )
-                // Expanded Curved Sankey Ribbons + 3 Right Icon Tiles (Screenshot 3!)
+                // Expanded Curved Sankey Ribbons + 3 Right Icon Tiles
                 .when(st.expanded, |d| {
                     d.child(sankey_ribbons(cpu_w, gpu_w, other_w, fg, dark)).child(
                         v_flex()
                             .w(px(36.0))
                             .h_full()
-                            .gap(px(6.0))
+                            .gap(px(8.0))
                             .child(
                                 div()
                                     .w_full()
-                                    .flex_1()
-                                    .rounded(px(10.0))
-                                    .bg(glass_pill_bg)
+                                    .h(px(52.0))
+                                    .rounded(px(11.0))
+                                    .bg(glass_bg)
                                     .border_1()
                                     .border_color(glass_rim)
                                     .flex()
@@ -521,75 +469,39 @@ pub fn render(
                             .child(
                                 div()
                                     .w_full()
-                                    .h(px(26.0))
-                                    .rounded(px(9.0))
-                                    .bg(glass_pill_bg)
+                                    .h(px(22.0))
+                                    .rounded(px(8.0))
+                                    .bg(glass_bg)
                                     .border_1()
                                     .border_color(glass_rim)
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(Icon::new(L::Monitor).size(px(12.5)).text_color(rgb(AMBER_RGB))),
+                                    .child(Icon::new(L::Monitor).size(px(12.0)).text_color(rgb(AMBER_RGB))),
                             )
                             .child(
                                 div()
                                     .w_full()
                                     .flex_1()
-                                    .rounded(px(10.0))
-                                    .bg(glass_pill_bg)
+                                    .rounded(px(11.0))
+                                    .bg(glass_bg)
                                     .border_1()
                                     .border_color(glass_rim)
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(div().text_size(px(13.0)).font_weight(FontWeight::BOLD).text_color(Hsla { a: 0.78, ..fg }).child("···")),
+                                    .child(div().text_size(px(13.0)).font_weight(FontWeight::BOLD).text_color(Hsla { a: 0.78, ..fg }).child("...")),
                             ),
                     )
                 }),
         )
-        // 4. Compact Battery Temp + 40°C Heat Protection bar (always 1-click accessible)
-        .child(
-            h_flex()
-                .id("easybattery-heat-toggle")
-                .w_full()
-                .h(px(32.0))
-                .px(px(11.0))
-                .rounded(px(12.0))
-                .bg(glass_pill_bg)
-                .border_1()
-                .border_color(if st.heat_tripped { Hsla { a: 0.65, ..rgb(RED_RGB).into() } } else { glass_rim })
-                .items_center()
-                .justify_between()
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|me, _, _, cx| {
-                        cx.stop_propagation();
-                        me.toggle_heat_protection(cx);
-                    }),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(6.0))
-                        .items_center()
-                        .child(Icon::new(L::Thermometer).size(px(13.5)).text_color(heat_fg))
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(fg)
-                                .child(format!("Battery {bat_temp_str} · Heat Guard 40°C")),
-                        ),
-                )
-                .child(toggle_pill(st.heat_protection, heat_col_rgb, track)),
-        )
-        // 5. Optional Details Drawer (toggled by the top-right Grid icon: Health, Cycles, Capacity, EasyAwake)
+        // 4. Optional Details Drawer (toggled by Grid icon: Health, Cycles, Capacity, Heat Guard 40°C, EasyAwake)
         .when(st.details_open, |d| {
             d.child(
                 v_flex()
                     .w_full()
-                    .p(px(9.0))
-                    .gap(px(7.0))
+                    .p(px(10.0))
+                    .gap(px(8.0))
                     .rounded(px(14.0))
                     .bg(chip_bg)
                     .border_1()
@@ -597,7 +509,6 @@ pub fn render(
                     .child(
                         h_flex()
                             .w_full()
-                            .gap(px(8.0))
                             .items_center()
                             .justify_between()
                             .child(
@@ -639,9 +550,35 @@ pub fn render(
                     )
                     .child(
                         h_flex()
+                            .id("easybattery-heat-toggle")
+                            .w_full()
+                            .pt(px(6.0))
+                            .border_t_1()
+                            .border_color(sep)
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|me, _, _, cx| {
+                                    cx.stop_propagation();
+                                    me.toggle_heat_protection(cx);
+                                }),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap(px(6.0))
+                                    .items_center()
+                                    .child(Icon::new(L::Thermometer).size(px(13.0)).text_color(rgb(heat_col_rgb)))
+                                    .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format!("Heat Guard 40°C ({bat_temp_str})"))),
+                            )
+                            .child(toggle_pill(st.heat_protection, heat_col_rgb, track)),
+                    )
+                    .child(
+                        h_flex()
                             .id("easybattery-awake-toggle")
                             .w_full()
-                            .pt(px(5.0))
+                            .pt(px(6.0))
                             .border_t_1()
                             .border_color(sep)
                             .items_center()
@@ -659,40 +596,26 @@ pub fn render(
                                     .gap(px(6.0))
                                     .items_center()
                                     .child(Icon::new(L::Coffee).size(px(13.0)).text_color(if st.awake_on { rgb(AMBER_RGB).into() } else { fg }))
-                                    .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child("EasyAwake (Keep Screen Awake)")),
+                                    .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child("EasyAwake")),
                             )
                             .child(toggle_pill(st.awake_on, AMBER_RGB, track)),
                     ),
             )
         })
-        // Optional subtle status note
-        .when_some(st.status_note, |d, note| {
-            d.child(
-                div()
-                    .w_full()
-                    .px(px(10.0))
-                    .py(px(3.5))
-                    .rounded(px(9.0))
-                    .bg(Hsla { a: 0.14, ..rgb(AMBER_RGB).into() })
-                    .text_size(px(9.5))
-                    .text_color(Hsla { a: 0.88, ..fg })
-                    .child(note.to_string()),
-            )
-        })
-        // 6. AlDente-style "Using Significant Energy" Glass Card
+        // 5. Spacious AlDente "Using Significant Energy" Glass Card
         .child(
             v_flex()
                 .w_full()
                 .flex_1()
-                .p(px(12.0))
-                .gap(px(6.0))
+                .p(px(14.0))
+                .gap(px(8.0))
                 .rounded(px(18.0))
-                .bg(glass_pill_bg)
+                .bg(glass_bg)
                 .border_1()
                 .border_color(glass_rim)
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(Hsla { a: 0.72, ..fg })
                         .child("Using Significant Energy"),
@@ -706,26 +629,26 @@ pub fn render(
                         .child(
                             h_flex()
                                 .flex_1()
-                                .gap(px(8.0))
+                                .gap(px(9.0))
                                 .items_center()
                                 .overflow_hidden()
                                 .child(
                                     div()
-                                        .w(px(20.0))
-                                        .h(px(20.0))
+                                        .w(px(22.0))
+                                        .h(px(22.0))
                                         .rounded_full()
                                         .bg(track)
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .flex_shrink_0()
-                                        .child(Icon::new(L::AppWindow).size(px(11.0)).text_color(rgb(CYAN_RGB))),
+                                        .child(Icon::new(L::AppWindow).size(px(11.5)).text_color(rgb(CYAN_RGB))),
                                 )
-                                .child(div().flex_1().overflow_hidden().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(p.name.clone())),
+                                .child(div().flex_1().overflow_hidden().text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(p.name.clone())),
                         )
                         .child(
                             div()
-                                .text_size(px(10.5))
+                                .text_size(px(11.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(Hsla { a: 0.72, ..fg })
                                 .child(format!("{:.1}%", p.cpu_pct)),
