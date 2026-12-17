@@ -296,7 +296,7 @@ fn build_category(
         Category::Layout => {
             let ep = s.dock_edge_panel;
             let hw = (ep.handle_width.round().clamp(4.0, 24.0) - 4.0) as u8;
-            let hh = (((ep.handle_height.round().clamp(60.0, 360.0) - 60.0) / 10.0).round()) as u8;
+            let hh = (((ep.handle_height.round().clamp(60.0, 900.0) - 60.0) / 20.0).round()) as u8;
             let hy = (((ep.handle_offset_y.round().clamp(10.0, 90.0) - 10.0) / 5.0).round()) as u8;
             let h_open = (ep.hover_open_ms.min(300) / 20) as u8;
             let h_close = ((ep.hover_close_ms.clamp(100, 800) - 100) / 50) as u8;
@@ -365,13 +365,13 @@ fn build_category(
                     11,
                     L::SlidersHorizontal,
                     "Edge Handle Height",
-                    "Vertical span of the collapsed edge trigger strip (60 to 360 logical px).",
+                    "Vertical span of the collapsed edge trigger strip (60 to 900 logical px).",
                     format!("{} px", ep.handle_height.round() as u32),
                     hh,
-                    30,
+                    42,
                     5,
-                    Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_height.round().clamp(60.0, 360.0) - 60.0) / 10.0).round() as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_height = f32::from(pos) * 10.0 + 60.0)),
+                    Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_height.round().clamp(60.0, 900.0) - 60.0) / 20.0).round() as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_height = f32::from(pos) * 20.0 + 60.0)),
                     cx,
                 ),
                 live_slider_row(
@@ -631,7 +631,13 @@ fn build_category(
                 card(p, L::Rows2, "Two-Row System Tray", Some("Stack tray icons across two compact rows."), sw("sa-tray-2row", p, s.dock_tray_two_rows, |st, v| st.dock_tray_two_rows = v)),
             ]
         }
-        Category::System => vec![
+        Category::System => {
+            let mot = s.dock_motion;
+            let exp_pos = ((mot.expand_ms.clamp(160, 600) - 160) / 20) as u8;
+            let col_pos = ((mot.collapse_ms.clamp(140, 500) - 140) / 20) as u8;
+            let bnc_pos = (mot.spring_bounce_pct.min(25) / 5) as u8;
+            let hov_pos = ((mot.hover_ms.clamp(80, 360) - 80) / 20) as u8;
+            vec![
             section(p, "DOCK LIFECYCLE"),
             card(p, L::Power, "Enable EasyDock", Some("Start or stop the EasyDock overlay process."), sw("sa-dock-enabled", p, s.dock_enabled, |st, v| st.dock_enabled = v)),
             card(
@@ -659,25 +665,84 @@ fn build_category(
                     |st, v| st.animations = v,
                 ),
             ),
+            section(p, "APPLE HIG SPRING MOTION"),
+            live_slider_row(
+                p,
+                18,
+                L::Zap,
+                "Expand Animation Speed",
+                "Spring response time when opening the Edge Panel and Top Pill (lower = snappier, higher = silkier).",
+                format!("{} ms", mot.expand_ms.clamp(160, 600)),
+                exp_pos,
+                22,
+                5,
+                Rc::new(|cx| ((cx.global::<Settings>().dock_motion.expand_ms.clamp(160, 600) - 160) / 20) as u8),
+                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.expand_ms = u32::from(pos) * 20 + 160)),
+                cx,
+            ),
+            live_slider_row(
+                p,
+                19,
+                L::Zap,
+                "Collapse Animation Speed",
+                "Critically damped exit spring response when closing the Edge Panel and Top Pill.",
+                format!("{} ms", mot.collapse_ms.clamp(140, 500)),
+                col_pos,
+                18,
+                5,
+                Rc::new(|cx| ((cx.global::<Settings>().dock_motion.collapse_ms.clamp(140, 500) - 140) / 20) as u8),
+                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.collapse_ms = u32::from(pos) * 20 + 140)),
+                cx,
+            ),
+            live_slider_row(
+                p,
+                20,
+                L::Sparkles,
+                "Spring Bounce (Expand)",
+                "0% = Apple Smooth (critically damped, zero overshoot); 10-25% = Snappy organic bounce on expand.",
+                if mot.spring_bounce_pct == 0 { "Smooth (0%)".into() } else { format!("{}%", mot.spring_bounce_pct.min(25)) },
+                bnc_pos,
+                5,
+                1,
+                Rc::new(|cx| (cx.global::<Settings>().dock_motion.spring_bounce_pct.min(25) / 5) as u8),
+                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.spring_bounce_pct = (pos * 5).min(25))),
+                cx,
+            ),
+            live_slider_row(
+                p,
+                21,
+                L::SlidersHorizontal,
+                "Hover Magnification Speed",
+                "Spring response time when hovering across app icons on the dock.",
+                format!("{} ms", mot.hover_ms.clamp(80, 360)),
+                hov_pos,
+                14,
+                3,
+                Rc::new(|cx| ((cx.global::<Settings>().dock_motion.hover_ms.clamp(80, 360) - 80) / 20) as u8),
+                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.hover_ms = u32::from(pos) * 20 + 80)),
+                cx,
+            ),
             section(p, "RESET"),
             shell(p)
                 .child(crate::settings_view::card_body(
                     p,
                     L::RotateCcw,
                     "Reset EasyDock Settings".into(),
-                    Some("Restore layout mode, Edge Panel dimensions, Top Pill, and opacity settings to defaults.".into()),
+                    Some("Restore layout mode, Edge Panel dimensions, Top Pill, motion, and opacity settings to defaults.".into()),
                     Some(button("sa-reset-defaults", p, "Reset Defaults", |_, cx| {
                         settings::update(cx, |st| {
                             st.dock_layout_mode = DockLayoutMode::default();
                             st.dock_position = DockPosition::default();
                             st.dock_edge_panel = Default::default();
                             st.dock_top_pill = Default::default();
+                            st.dock_motion = Default::default();
                             st.translucent_opacity = 0.38;
                         });
                     })),
                 ))
                 .into_any_element(),
-        ],
+        ]
+        },
     }
 }
 

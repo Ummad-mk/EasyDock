@@ -599,7 +599,13 @@ impl MiddleIsland {
         self.pointer_x = Some(x);
         if entering {
             // the setting is looked at when the bell starts, not on every mouse event (it is a system call)
-            self.presence.set_duration(plan::hover_duration(crate::settings::animations()));
+            let hover_ms = if crate::settings::animations() {
+                cx.try_global::<crate::settings::Settings>()
+                    .map_or(plan::hover_duration(true), |s| s.dock_motion.hover_ms.clamp(80, 360))
+            } else {
+                0
+            };
+            self.presence.set_duration(hover_ms);
             self.presence.set_bounce(plan::lively_bounce(cx.try_global::<crate::settings::Settings>()), now);
             self.presence.enter(now);
         }
@@ -618,7 +624,13 @@ impl MiddleIsland {
         self.frozen = None;
         if self.presence.is_in() {
             let now = self.now_ms();
-            self.presence.set_duration(plan::hover_duration(crate::settings::animations()));
+            let hover_ms = if crate::settings::animations() {
+                cx.try_global::<crate::settings::Settings>()
+                    .map_or(plan::hover_duration(true), |s| s.dock_motion.hover_ms.clamp(80, 360))
+            } else {
+                0
+            };
+            self.presence.set_duration(hover_ms);
             self.presence.leave(now);
             cx.notify();
         }
@@ -1405,7 +1417,7 @@ impl Render for MiddleIsland {
             }
             let ep = cx.global::<Settings>().dock_edge_panel;
             let max_gw = ep.handle_width.clamp(4.0, 32.0);
-            let max_gh = ep.handle_height.clamp(40.0, 480.0);
+            let max_gh = ep.handle_height.clamp(40.0, 960.0);
             let size = window.viewport_size();
             let (pw, ph) = (f32::from(size.width), f32::from(size.height));
             let [mut ml, mut mt, gw, gh] = host::glass_box_logical_on(mon, Kind::Middle, cx).unwrap_or_else(|| {
@@ -1640,29 +1652,24 @@ impl Render for MiddleIsland {
         let physical_glass = mirror_left(physical(glass_px));
         let edge_anim = host::edge_panel_anim(mon, cx);
         let edge_open = host::edge_panel_open(mon, cx);
-        let (physical_glass, content_opacity, handle_grip_alpha) = match edge_anim {
+        let (physical_glass, content_opacity, handle_grip_alpha, glide_x) = match edge_anim {
             Some(ea) if ea < 1.0 => {
                 let s_t = ea.clamp(0.0, 1.0);
                 let ep = cx.global::<Settings>().dock_edge_panel;
                 let min_w = (ep.handle_width.clamp(4.0, 32.0) * env.scale).min(physical_glass[2]);
-                let min_h = (ep.handle_height.clamp(40.0, 480.0) * env.scale).min(physical_glass[3]);
+                let min_h = (ep.handle_height.clamp(40.0, 960.0) * env.scale).min(physical_glass[3]);
                 let gw = min_w + (physical_glass[2] - min_w) * s_t;
                 let gh = min_h + (physical_glass[3] - min_h) * s_t;
                 let gx = if left_edge { physical_glass[0] } else { physical_glass[0] + physical_glass[2] - gw };
                 let gy = physical_glass[1] + (physical_glass[3] - gh) * 0.5;
-                // Apple HIG choreography: icons land after glass glides in on expand, and clear out early on collapse.
-                let u = if edge_open {
-                    ((ea - 0.22) / 0.66).clamp(0.0, 1.0)
-                } else {
-                    ((ea - 0.34) / 0.60).clamp(0.0, 1.0)
-                };
-                let c_op = u * u * (3.0 - 2.0 * u);
-                // Smoothly crossfade the vertical Edge Handle grip in during the final tail of collapse.
-                let g_u = ((0.24 - ea) / 0.24).clamp(0.0, 1.0);
-                let g_op = g_u * g_u * (3.0 - 2.0 * g_u);
-                ([gx, gy, gw, gh], c_op, g_op)
+                (
+                    [gx, gy, gw, gh],
+                    super::split_motion::panel_content_opacity(ea, edge_open),
+                    super::split_motion::handle_grip_opacity(ea),
+                    super::split_motion::panel_glide_offset_px(ea, left_edge),
+                )
             }
-            _ => (physical_glass, 1.0, 0.0),
+            _ => (physical_glass, 1.0, 0.0, 0.0),
         };
         // the New Year's snow on the glass as it is drawn in this frame (seasonal.rs); none while the merged bar has taken the glass
         let glass_r = (rf_win::dock::layout::px(radius(), scale) as f32).min((physical_glass[2].min(physical_glass[3]) * 0.5).max(0.0));
@@ -1913,7 +1920,7 @@ impl Render for MiddleIsland {
                 div()
                     .id("dock-row")
                     .absolute()
-                    .left(px(0.))
+                    .left(px(glide_x))
                     .top(px(0.))
                     .size_full()
                     .on_mouse_move(cx.listener(move |me, ev: &MouseMoveEvent, _, cx| {
