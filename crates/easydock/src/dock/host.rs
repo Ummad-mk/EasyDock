@@ -651,6 +651,23 @@ fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, p
     Geo { scale, unit, side_unit, islands, placements, growth_px, area_width: mon.rect.width() }
 }
 
+/// The edge that reserves screen work area: `DockEdge::Top` in macOS Menu Bar mode,
+/// otherwise the configured dock edge (`prefs.position`).
+pub fn reserve_edge(cx: &App) -> DockEdge {
+    cx.try_global::<Host>().map_or_else(
+        || {
+            cx.try_global::<Settings>().map_or(DockEdge::Bottom, |s| {
+                if s.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill && s.dock_top_pill.menu_bar_mode {
+                    DockEdge::Top
+                } else {
+                    s.dock_position.edge()
+                }
+            })
+        },
+        |h| if h.prefs.menu_bar_mode() { DockEdge::Top } else { h.prefs.position },
+    )
+}
+
 /// Whether a size slider is at work: the islands follow it but the deferred work (the band, the icons) has not been done yet.
 pub fn dock_edge(cx: &App) -> DockEdge {
     cx.try_global::<Host>().map_or_else(|| cx.try_global::<Settings>().map_or(DockEdge::Bottom, |s| s.dock_position.edge()), |h| h.prefs.position)
