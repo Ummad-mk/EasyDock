@@ -1092,8 +1092,13 @@ impl Render for RightIsland {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .cursor_pointer()
                             .hover(move |s| s.bg(hover))
-                            .on_hover(move |on: &bool, _, cx| super::sysmon_panel::hover_trigger(mon, *on, cx))
+                            .active(move |s| s.bg(pressed))
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                cx.stop_propagation();
+                                super::sysmon_panel::toggle(mon, cx);
+                            })
                             .child(Icon::new(L::Gauge).size(px(13.0)).text_color(fg)),
                     )
                 })
@@ -1277,7 +1282,10 @@ impl Render for RightIsland {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .active(move |s| s.bg(pressed))
-                .on_hover(move |on: &bool, _, cx| super::sysmon_panel::hover_trigger(mon, *on, cx))
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
+                    super::sysmon_panel::toggle(mon, cx);
+                })
                 .child(Icon::new(L::Gauge).size(px(16.0 * k)).text_color(fg))
         });
 
